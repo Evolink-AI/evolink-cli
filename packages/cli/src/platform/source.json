@@ -2,7 +2,7 @@
   "schema_version": 1,
   "repository": "Evolink-AI/evolink-mcp",
   "baseline": "acc9fd43b945e3917b47809fc94f85ba26c7c8db",
-  "source_sha256": "040b62e00f865be823b3c10b3d648567bc965d2ee67b51ffca3dbf69267485a6",
+  "source_sha256": "1914e8ca554e05a77baecdd8b18731873308d5ab8eb4112eabb677cdc63f4b9c",
   "files": {
     "packages/core/src/branding.ts": "534b944a1370f210a3858c1a85b1a23071aca8e26b7a3e70e4d859ba5b152ff7",
     "packages/core/src/config.ts": "85e1f33f5a6f0c298d3acabbf50a3c328cc50152fd2da0b029ed033aa819b874",
@@ -53,14 +53,14 @@
     "packages/core/src/tools/get-pricing-rules.ts": "f64abe4b1698bfa402ec25f48d12e89c5f00a3ead02f9e6a0cd4749197c9b23a",
     "packages/core/src/tools/get-task.ts": "0f8d9c55ba972dbb4f9c90c1f0a41336ac9bf7a321acffd96bb02853f4eed53a",
     "packages/core/src/tools/list-tasks.ts": "42fc998adeeb22564850080200a4735d56e6a868cffff7f4510ea738731bfb4b",
-    "packages/core/src/tools/prepare-upload.ts": "5273c4eaca8f711574a03c6968492644923378457a8863dd5c18f385910cef1c",
+    "packages/core/src/tools/prepare-upload.ts": "830a4e4abf68c374a1fb7583b03423dc8bd6c1c166ef1768e913d2f314d6f22b",
     "packages/core/src/tools/search-models.ts": "870fe2205e5af81c194f676cf8d56b0bfacd4dbcd6b2e5f3f3063d3d786e6681",
     "packages/core/src/tools/shared.ts": "98a3720ca90951cea971113e18772f5309156a03fa25949c49858234b2dd9d29",
     "packages/core/src/tools/task-billing.ts": "bf0dec37aed3fc5396d653c481b790ea63a413c23fc78e2949f8c288c53f9e12",
-    "packages/core/src/tools/task-format.ts": "01afab7d231168faad2b482ba258f6a8ba0c33a652f182b72130f629302cf33e",
+    "packages/core/src/tools/task-format.ts": "29245d5b96a7a5f00203f30b3d75e45ac24a880b6e77c826cd76db55c1aa6235",
     "packages/core/src/tools/task-usage.ts": "ba05d054e1d60d67f6ab75cc6d9169f453c87e0e89c17a2c1be5fc429e8f9f47",
-    "packages/core/src/tools/upload-file.ts": "5f17a57c3ee26a27ccdb025ef5f0d9d331e094b627892bd44cbe56c23ff58e08",
-    "packages/core/src/version.ts": "73816204fbe0e369df57ef5dd151825bae42ebed7b1228ea824304277904fac9"
+    "packages/core/src/tools/upload-file.ts": "bbfb0c0c47cc0a319af66ba9c06dfa6510fc45726c346710860d484e65097542",
+    "packages/core/src/version.ts": "32515f213c8327950dc79291c8636756b7aee822d4affbe08db6c0995a2cf00c"
   },
   "artifacts": {
     "core/src/config.js": "e5f001e6bb30fa3ca49ca1383b3deb83ea495d20079adefad6d0451f5bbee0e3",
@@ -109,8 +109,8 @@
     "core/src/tools/search-models.js": "74956697873fb9b82798edd3a613d38a118a8608f8e287fe55201eb67555c7db",
     "core/src/tools/shared.js": "c4885d4acf42a6b69607cd21a9606e69bd322f2f397efe4625f3dbfbe12c9f8a",
     "core/src/tools/task-billing.js": "f49b252afcaf4a6275f5db6ebc8e6380387b2406bd5fc91e7367e3523025af8b",
-    "core/src/tools/task-format.js": "168ffbca88b1468da81dbfa4dfc71757e9237d1519f79463b7b3bfae2ef248a1",
+    "core/src/tools/task-format.js": "f24a48c1e4dafb9084cf2b3a5859e333c56fbce40b9f4027652390d37d8f2969",
     "core/src/tools/task-usage.js": "3aae5d7807efc2c762bf604cf9ecfecf8f9008185bcef584e6d4243404418dc5",
-    "core/src/version.js": "4f90d593869b1af27ac63eb0c6a50df7b8c0b7ae6fca730bc5c419d71806b135"
+    "core/src/version.js": "e12613654aadf78174bfcd5ac4a927da32981505389da33f92a8c2fca85f6745"
   }
 }

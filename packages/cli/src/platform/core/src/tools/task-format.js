@@ -6,7 +6,7 @@ import { publicIdentifier } from '../services/public-error.js';
 import { publicTaskError } from '../services/error-handler.js';
 import { taskBilling } from './task-billing.js';
 import { DASHBOARD_CHECK_GUIDANCE, dashboardCheck, money, sleep, usdOf } from './shared.js';
-/** Result links from the gateway stay downloadable for this long (results and uploads are kept 7 days). */
+/** Result links from the gateway stay downloadable for this long (results are kept 7 days; uploaded files are valid for 72 hours). */
 export const RESULT_LINK_DAYS = 7;
 /** The same in hours, for the structured links_expire_after_hours field. */
 export const RESULT_LINK_HOURS = RESULT_LINK_DAYS * 24;
