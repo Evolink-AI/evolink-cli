@@ -2,7 +2,7 @@
 // Generated from Evolink-AI/evolink-mcp; adapted for direct REST operations. See platform/LICENSE and platform/NOTICE.
 import { gatewayAuthHeaders } from '../config.js';
 import { currentRequestCredentials } from '../request-context.js';
-import { classifyGatewayError, formatGatewayError } from './error-handler.js';
+import { classifyGatewayError, formatGatewayError, runGrantAdmissionRejected } from './error-handler.js';
 import { parseBatchTasks, parseTaskReceipt, parseTaskResponse } from './task-response.js';
 import { DEFAULT_READ_TIMEOUT_MS, DEFAULT_SUBMIT_TIMEOUT_MS, MAX_RETRY_DELAY_MS, MIN_READ_MS, PaidRequestOutcomeUnknownError, RequestTimeoutError, SubmissionNotStartedError, TaskQueryTimeoutError, WORKFLOW_CALL_SOURCE, evoHeaders, fetchWithTimeout, monotonicNow, newRunId, parseRetryAfter, readJsonBody, remainingMs, requestedRetryAfterMs, responseRequestId, timeoutFromEnv, } from './http-policy.js';
 // --- Error class for HTTP-level failures ---
@@ -156,6 +156,8 @@ async function rawRequest(config, options) {
 function verifiedPrechargeRejection(status, code) {
     if (status < 400 || !code)
         return false;
+    if (runGrantAdmissionRejected(status, code))
+        return true;
     return new Set([
         'insufficient_quota', 'insufficient_user_quota', 'quota_not_enough', 'account_balance_insufficient',
         'insufficient_token_quota', 'key_quota_exhausted', 'token_daily_quota_exceeded', 'key_daily_quota_exhausted',

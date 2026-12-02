@@ -32,6 +32,8 @@ const COMMANDS_TEXT = ['In this CLI the tools named in the rules are these comma
 const KEPT_FAILURES = new Set(['analysis_truncated']);
 /** Categories that say only what kind of failure it was; the service's code then names the cause. */
 const BROAD_CATEGORIES = new Set(['invalid_request', 'server_error', 'not_found', 'analysis_incomplete']);
+const freeTools = new Set(['get_media_workflow', 'get_video_analysis', 'record_workflow_delivery', 'ad_clone_quote', 'ad_clone_get_run']);
+const UNKNOWN_SUBMISSION = 'The run may already have started. Look up the original quote before retrying.';
 const NOT_OFFERED = 'This EvoLink service does not offer workflows for this login yet. Nothing was charged.';
 const REFUSED_VALUES = 'The EvoLink workflow service does not accept these values. Check the workflow name and the options against the workflow rules. Nothing was charged.';
 /** A read keeps running on EvoLink when the answer is lost; the same command returns it without a second charge. */
@@ -49,7 +51,7 @@ export class Workflows {
   }
 
   /** One tools/call on the MCP service. A refused login is retried once with a renewed token. */
-  async call(name, args) {
+  async call(name, args, signal = this.signal) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const access = await this.credentials.access(attempt > 0);
       let response, message;
@@ -59,7 +61,7 @@ export class Workflows {
           headers: { Authorization: `Bearer ${access.access_token}`, 'Content-Type': 'application/json',
             Accept: 'application/json, text/event-stream', 'User-Agent': USER_AGENT },
           body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
-          signal: this.signal ? AbortSignal.any([this.signal, limit]) : limit });
+          signal: signal ? AbortSignal.any([signal, limit]) : limit });
         if (response.status === 401) {
           await response.body?.cancel();
           if (attempt === 0) continue;
@@ -75,13 +77,13 @@ export class Workflows {
           await response.body?.cancel();
           // A proxy can answer 5xx while a read is under way: only a refusal, or a free command, is called uncharged.
           throw new CliError('workflow_unavailable', `The EvoLink workflow service returned HTTP ${response.status}. ${
-            name === 'analyze_video' && response.status >= 500 ? READ_MAY_RUN : 'Retry later; nothing was charged by this command.'}`);
+            name === 'analyze_video' && response.status >= 500 ? READ_MAY_RUN : freeTools.has(name) || name === 'analyze_video' ? 'Retry later; nothing was charged by this command.' : UNKNOWN_SUBMISSION}`);
         }
         message = await response.json();
       } catch (error) {
         if (error instanceof CliError) throw error;
-        if (this.signal?.aborted) throw new CliError('interrupted', `Stopped waiting locally.${name === 'analyze_video' ? ` ${READ_MAY_RUN}` : ''}`, undefined, 130);
-        throw new CliError('connection_failed', `The EvoLink workflow service did not answer. ${name === 'analyze_video' ? READ_MAY_RUN : 'Retry the command; it is free.'}`);
+        if (signal?.aborted) throw new CliError('interrupted', `Stopped waiting locally.${name === 'analyze_video' ? ` ${READ_MAY_RUN}` : ''}`, undefined, 130);
+        throw new CliError('connection_failed', `The EvoLink workflow service did not answer. ${name === 'analyze_video' ? READ_MAY_RUN : freeTools.has(name) ? 'Retry the command; it is free.' : UNKNOWN_SUBMISSION}`);
       }
       const result = message?.result;
       const data = result?.structuredContent;

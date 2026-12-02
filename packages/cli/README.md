@@ -212,6 +212,20 @@ Task pagination returns `page`, `page_size` and `next_page`. `since`/`until` fil
 
 All-result downloads accept up to 50 results. `--template '{task_id}-{index}.{ext}'` also supports `{kind}`; templates must produce distinct portable filenames without directories. Local receipts record sizes and SHA-256 hashes. `--resume` verifies saved files and downloads the remainder with the same task/directory/template. Changed files and unrelated existing files are preserved. Partial delivery returns successful files and per-result errors, exits nonzero, and leaves generation marked completed. Recover downloads using the original task; never regenerate to fix delivery.
 
+## Hosted Ad Clone
+
+Pilot accounts can request a complete ad from a reference video and a product photo. The quote shows the production instructions, account spending cap and any terms that need approval. Quote, get, list and wait are free. Use the step-by-step workflow for shot approval, comparison videos and exact partial edits.
+
+```sh
+evolink ad-clone quote --reference reference.mp4 --product product.jpg --resolution 720p
+evolink ad-clone generate --quote QUOTE_ID --confirm
+evolink ad-clone get --quote QUOTE_ID
+evolink ad-clone wait RUN_ID
+evolink ad-clone list
+```
+
+Use `--confirm` after the customer approves the displayed quote. A terminal can ask interactively. If a submission loses its response, look up its original quote before repeating the command from the same CLI login. Ctrl-C detaches from a wait, and a confirmed run continues after logout. When the run lists `resume`, use `evolink ad-clone resume RUN_ID` to review and approve continuation under the same cap.
+
 ## Workflows
 
 A workflow is a set of step-by-step rules that EvoLink sends to a logged-in assistant, for example `ad-rebuild`: rebuild a reference ad of up to 30 seconds with your own product and creator. The package holds only the commands and a short entry page in the skill (`references/ad-rebuild.md`); the rules arrive after login.

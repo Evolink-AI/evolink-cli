@@ -9,6 +9,7 @@ import { upload, download, downloadAll, getUpload } from './files.mjs';
 import { commandHelp } from './help.mjs';
 import { installSkill, skillStatus, validateAgent } from './skills.mjs';
 import { doctor } from './doctor.mjs';
+import { adClone, confirmHostedRun } from './ad-clone.mjs';
 import { Workflows } from './workflow.mjs';
 import { setup } from './setup.mjs';
 import { checkForUpdate, updateNotice } from './update.mjs';
@@ -83,6 +84,8 @@ const HELP = `EvoLink CLI ${CLI_VERSION} (Node.js 22+)
   uploads get ID                 Read a saved upload receipt (free)
   download TASK_ID --output FILE [--index N]
   download TASK_ID --all --output-dir DIR [--template NAME] [--resume]
+  ad-clone quote|generate|get|wait|resume|list
+                                 Make one hosted ad. A confirmed run continues after logout.
   workflow deliver TASK_ID --run RUN_ID [--previous-task TASK_ID]
                                  Record the finished video a workflow run delivered (free)
   workflow rules NAME [--section ID] [--run RUN_ID]
@@ -139,7 +142,7 @@ const NO_UPDATE_NOTICE = new Set(['setup', 'doctor', 'auth login', 'auth status'
 
 const OPTIONS = Object.fromEntries(['server', 'api-url', 'files-url', 'previous-task', 'query', 'type', 'limit', 'model', 'modality', 'view', 'product-id', 'operation', 'lifecycle', 'input', 'input-file', 'inputs-file', 'prompt', 'media-seconds',
   'pricing-source', 'pricing-parameters', 'refresh-quote', 'max-cost-usd', 'quote', 'timeout', 'status', 'since', 'until', 'page', 'ids', 'references', 'max-pages', 'output', 'output-dir', 'template', 'index', 'upload-path', 'agent',
-  'section', 'run', 'seconds', 'keyframes', 'quality', 'aspect-ratio', 'creator-images', 'step', 'purpose', 'target-file', 'attempt'].map(k => [k, { type: 'string' }]));
+  'reference', 'product', 'character', 'resolution', 'locale', 'after', 'section', 'run', 'seconds', 'keyframes', 'quality', 'aspect-ratio', 'creator-images', 'step', 'purpose', 'target-file', 'attempt'].map(k => [k, { type: 'string' }]));
 for (const k of ['json', 'token-stdin', 'no-browser', 'replace-modified', 'confirm', 'skip-estimate', 'wait', 'all', 'resume', 'help', 'version']) OPTIONS[k] = { type: 'boolean' };
 
 function number(value, name, min, max, integer = false) {
@@ -164,6 +167,9 @@ export function validateCommand(args, options) {
     'tasks get': [3], 'tasks wait': [3, 'timeout'], 'tasks batch': [2, 'ids'], 'tasks list': [2, 'type', 'status', 'since', 'until', 'model', 'page', 'limit'], 'tasks resume': [2, 'quote'],
     upload: [2, 'upload-path'], 'uploads get': [3], download: [2, 'output', 'index', 'all', 'output-dir', 'template', 'resume'],
     'skills install': [2, 'agent', 'replace-modified'], 'skills status': [2, 'agent'], doctor: [1, 'agent'],
+    'ad-clone quote': [2, 'reference', 'product', 'character', 'resolution', 'prompt', 'locale'],
+    'ad-clone generate': [2, 'quote', 'confirm', 'wait', 'timeout'], 'ad-clone resume': [3, 'confirm', 'wait', 'timeout'],
+    'ad-clone get': [options.quote ? 2 : 3, 'quote'], 'ad-clone wait': [3, 'timeout'], 'ad-clone list': [2, 'limit', 'after'],
     'workflow deliver': [3, 'run', 'previous-task'], 'workflow rules': [3, 'section', 'run'], 'workflow estimate': [3, 'run', 'seconds', 'keyframes', 'quality', 'aspect-ratio', 'creator-images'],
     'video analyze': [3, 'run', 'step', 'purpose', 'target-file', 'attempt'], 'video analysis': [3],
   };
@@ -279,7 +285,7 @@ async function estimateArgs(options) {
   return { model: options.model, ...body, ...(workflow ? { workflow } : {}), ...(pricingParameters !== undefined ? { pricing_parameters: pricingParameters } : {}), ...(options['pricing-source'] ? { pricing_source: options['pricing-source'] } : {}), ...(media !== undefined ? { media_seconds: media } : {}), ...(cap !== undefined ? { max_cost_usd: cap } : {}) };
 }
 
-export async function dispatch(positionals, options, { state, server, credentials, client, mcp = client, workflows, signal, progress, skillHome, updates, budget }) {
+export async function dispatch(positionals, options, { state, server, credentials, client, mcp = client, workflows, signal, progress, skillHome, updates, budget, ask }) {
   // login, setup and doctor always ask the registry and report the outcome, including a disabled check;
   // loopback test resources never contact it.
   const update = () => checkForUpdate({ state, server, force: true, signal, ...updates });
@@ -291,6 +297,7 @@ export async function dispatch(positionals, options, { state, server, credential
     if (action === 'status') return credentials.status();
     if (action === 'logout') return credentials.logout();
   }
+  if (command === 'ad-clone') return adClone(action, id, options, { state, server, credentials, client, workflows, signal, ask });
   if (command === 'balance') return client.call('check_balance');
   if (command === 'models') {
     if (action === 'pricing') return client.call('get_pricing_rules', {
@@ -454,7 +461,7 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
     // Only a fully validated command checks: invalid tokens and service URLs fail without contacting npm.
     if (!NO_UPDATE_NOTICE.has(positionals[0]) && !NO_UPDATE_NOTICE.has(positionals.slice(0, 2).join(' '))) checkUpdate(server);
     const workflows = new Workflows(credentials, { signal: controller.signal });
-    const result = publicView(await dispatch(positionals, options, { state, server, credentials, client, workflows, signal: controller.signal, progress: message => io.stderr.write(message + '\n'), updates, budget }));
+    const result = publicView(await dispatch(positionals, options, { state, server, credentials, client, workflows, signal: controller.signal, ask: summary => confirmHostedRun(summary, io, controller.signal), progress: message => io.stderr.write(message + '\n'), updates, budget }));
     const view = { schema_version: 1, ...result, ok: result.ok !== false };
     io.stdout.write(options.json ? JSON.stringify(view) + '\n' : `${result.text || JSON.stringify(view, null, 2)}\n${result.quote_id ? `Quote: ${result.quote_id}\n` : ''}`);
     if (!view.ok) process.exitCode = view.error?.code === 'interrupted' ? 130 : 1;

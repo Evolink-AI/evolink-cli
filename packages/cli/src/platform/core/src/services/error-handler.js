@@ -278,13 +278,18 @@ function nextStep(category, info, mode) {
             return 'This EvoLink account is disabled. Ask the user to contact EvoLink support.';
     }
 }
+// These exact status/code pairs come from gateway admission before a paid step is dispatched.
+export function runGrantAdmissionRejected(status, code) {
+    return (status === 401 && code === 'run_grant_invalid') ||
+        (status === 403 && (code === 'run_grant_route_not_allowed' || code === 'run_grant_exhausted'));
+}
 /** Classifies one non-2xx gateway or files-api response. */
 export function classifyGatewayError(status, body, retryAfterMs, headerRequestId) {
     const error = envelope(body);
     const rawCode = text(error.code)?.toLowerCase();
     const knownCodes = new Set([...ACCOUNT_CODES, ...KEY_QUOTA_CODES, ...KEY_DAILY_CODES, ...CONTENT_CODES, ...UNAVAILABLE_CODES, ...CONNECTION_ENDED_CODES, ...SERVICE_CODES,
         'mcp_paused', 'mcp_key_expired', 'mcp_channel_disabled', 'key_disabled', 'key_expired', 'key_model_not_allowed', 'idempotency_conflict', 'paid_outcome_unknown', 'agent_session_unavailable', 'mcp_connection_create_failed', 'mcp_token_invalid', 'user_disabled', 'invalid_workflow', 'upload_token_rate_limited', 'upload_token_unavailable', 'service_unavailable', 'invalid_token', 'internal_error', 'invalid_parameters', 'invalid_parameter', 'invalid_media_url', 'invalid_request', 'unsupported_parameters', 'estimate_unsupported', 'pricing_policy_not_found', 'pricing_unavailable', 'model_access_denied', 'ip_restricted']);
-    const code = rawCode && knownCodes.has(rawCode) ? rawCode : undefined;
+    const code = rawCode && (knownCodes.has(rawCode) || runGrantAdmissionRejected(status, rawCode)) ? rawCode : undefined;
     const mode = currentCredentialMode();
     const mcpScope = text(error.limit_scope)?.toLowerCase() === 'mcp';
     const category = categorize(status, code ?? '', mode, mcpScope || mode === 'signed_in');
@@ -315,6 +320,12 @@ export function classifyGatewayError(status, body, retryAfterMs, headerRequestId
     // The run or step named with a workflow submission; the model's own parameters were not looked at yet.
     if (code === 'invalid_workflow')
         message = 'EvoLink did not accept the workflow run or step named with this submission.';
+    if (code === 'run_grant_invalid')
+        message = 'This hosted run authorization is no longer valid.';
+    if (code === 'run_grant_route_not_allowed')
+        message = 'This operation is outside the authorization for this hosted run.';
+    if (code === 'run_grant_exhausted')
+        message = 'This hosted run has reached its approved spending cap.';
     const details = {};
     for (const field of DETAIL_FIELDS) {
         const value = error[field];
@@ -371,7 +382,8 @@ export function classifyGatewayError(status, body, retryAfterMs, headerRequestId
     };
     info.next_step = code === 'invalid_workflow'
         ? 'Pass the run_id of the current workflow run and one of its generation steps for this kind of media (get_media_workflow lists them). The same submission without the workflow binding is an ordinary generation.'
-        : nextStep(category, info, mode);
+        : runGrantAdmissionRejected(status, code) ? 'Look up the original hosted run and follow its available next actions.'
+            : nextStep(category, info, mode);
     return info;
 }
 /**
