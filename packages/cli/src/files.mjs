@@ -13,11 +13,11 @@ const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.opus': 'audio/ogg',
   '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm' };
 
-export async function upload(file, { client, mcp = client, state, server, signal, upload_path, fetchFn = fetch }) {
+export async function upload(file, { client, mcp = client, state, server, signal, upload_path, fetchFn = fetch, maxMiB = 95 }) {
   client = mcp;
   const full = path.resolve(file);
   const stat = await localFile(() => fs.stat(full), { file: full });
-  requireThat(stat.isFile() && stat.size > 0 && stat.size <= 95 * 1024 * 1024, 'invalid_file', 'Uploads must be regular files between 1 byte and 95 MB.');
+  requireThat(stat.isFile() && stat.size > 0 && stat.size <= maxMiB * 1024 * 1024, 'invalid_file', `Uploads must be regular files between 1 byte and ${maxMiB} MB.`);
   const type = MIME[path.extname(full).toLowerCase()];
   requireThat(type, 'unsupported_file', 'This file format is not supported. Use JPEG, PNG, GIF, WebP, supported audio, MP4, MOV or WebM.');
   await localFile(() => fs.access(full, constants.R_OK), { file: full });

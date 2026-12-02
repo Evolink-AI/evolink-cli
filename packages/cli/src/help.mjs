@@ -48,6 +48,14 @@ const COMMANDS = {
     output: string('New file path, for a single result'), index: integer(1, 50, 1), all: flag, 'output-dir': string('Directory, required with all'),
     template: { ...string('Filename placeholders: {task_id}, {index}, {kind}, {ext}; no directories'), default: '{task_id}-{index}.{ext}' }, resume: flag,
   }],
+  'ad-clone quote': ['--reference VIDEO --product PHOTO [options]', 'Get a free account quote for one complete hosted ad. Local files are uploaded first. Use the step-by-step workflow for shot approval, comparison videos or exact partial edits.', {
+    reference: string('MP4/MOV file or EvoLink URL, 2–30 seconds, up to 100 MB'), product: string('Product photo or EvoLink URL: JPG/PNG/WebP, up to 30 MB'),
+    character: string('Optional photo of a consenting adult'), resolution: choice(['480p', '720p', '1080p']), prompt: string('Production instructions, up to 2,000 characters'), locale: string('Interface language') }],
+  'ad-clone generate': ['--quote ID [--confirm] [--wait]', 'Paid. Approve the complete saved quote and its terms. A confirmed run continues after logout.', { quote: string('Original quote ID'), confirm: flag, wait: flag, timeout: integer(1, 86400, 1800) }],
+  'ad-clone get': ['RUN_ID | --quote ID', 'Look up a run or recover the original submission by quote. Free.', { quote: string('Original quote ID') }],
+  'ad-clone wait': ['RUN_ID [--timeout SECONDS]', 'Wait for a hosted run. Ctrl-C detaches locally. Free.', { timeout: integer(1, 86400, 1800) }],
+  'ad-clone resume': ['RUN_ID [--confirm] [--wait]', 'Paid. Approve continuing this run under its original cap.', { confirm: flag, wait: flag, timeout: integer(1, 86400, 1800) }],
+  'ad-clone list': ['[options]', 'List recent hosted runs for this account. Free.', { limit: integer(1, 50, 20), after: string('next_cursor from the previous page') }],
   'workflow deliver': ['TASK_ID --run RUN_ID [--previous-task TASK_ID]', 'Record the completed video selected for delivery. Free.', {
     run: string('Workflow run ID'), 'previous-task': string('Current delivery task when replacing it'),
   }],
