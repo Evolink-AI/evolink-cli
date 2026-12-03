@@ -7,9 +7,24 @@ import {dispatch, validateCommand} from '../src/cli.mjs';
 import {State} from '../src/state.mjs';
 import {CliError} from '../src/errors.mjs';
 import {commandHelp} from '../src/help.mjs';
+import {Workflows} from '../src/workflow.mjs';
 
 const q='aq_'+'1'.repeat(24), r='ar_'+'2'.repeat(24), next='aq_'+'3'.repeat(24);
 const ad='https://files.evolink.ai/a.mp4', photo='https://files.evolink.ai/p.png';
+test('Ad Refresh rules name the five commands available in this CLI',async()=>{
+  const workflows=new Workflows({}, {});
+  workflows.call=async(name,args)=>{
+    assert.equal(name,'get_media_workflow');assert.equal(args.workflow,'ad-refresh');
+    return {ok:true,text:'Ad Refresh'};
+  };
+  const rules=await workflows.rules('ad-refresh');
+  const actions=['quote','generate','status','resume','result'];
+  assert.deepEqual(Object.keys(rules.cli_commands),actions.map(action=>'ad_refresh_'+action));
+  for(const action of actions) {
+    const command=commandHelp(['ad-refresh',action]).command;
+    assert(rules.cli_commands['ad_refresh_'+action].startsWith('evolink '+command+' '));
+  }
+});
 test('CLI Ad Refresh quotes the whole batch and reuses confirmation across retries and restarts',async t=>{
   const home=await mkdtemp(join(tmpdir(),'refresh-cli-'));t.after(()=>rm(home,{recursive:true,force:true}));
   const state=new State(home), server=new URL('http://127.0.0.1:12345/mcp');
