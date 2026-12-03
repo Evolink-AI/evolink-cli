@@ -50,3 +50,26 @@ test('CLI Ad Refresh quotes the whole batch and reuses confirmation across retri
     await assert.rejects(run('quote',null,{...options,...invalid}));
   for(const action of ['quote','generate','resume','status','result'])assert(commandHelp(['ad-refresh',action]));
 });
+
+test('Ad Refresh result downloads the selected version once into a new MP4',async t=>{
+  const {createServer}=await import('node:http');
+  const {readFile}=await import('node:fs/promises');
+  const home=await mkdtemp(join(tmpdir(),'refresh-mp4-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const bytes=Buffer.alloc(128);bytes.writeUInt32BE(24);bytes.write('ftypisom',4);
+  let downloads=0;
+  const host=createServer((req,res)=>{
+    assert.equal(req.url,'/v2.mp4');assert.equal(req.headers.authorization,undefined);
+    downloads++;res.writeHead(200,{'content-type':'video/mp4'});res.end(bytes);
+  });
+  await new Promise(resolve=>host.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise(resolve=>host.close(resolve)));
+  const server=new URL('http://127.0.0.1:'+host.address().port+'/mcp');
+  const workflows={call:async()=>({versions:[1,2].map(version=>({version,video_url:server.origin+'/v'+version+'.mp4'}))})};
+  const options={output:join(home,'chosen.mp4'),index:'2'};
+  const args=['ad-refresh','result',r];validateCommand(args,options);
+  const fetchVersion=()=>dispatch(args,options,{server,workflows});
+  const receipt=await fetchVersion();assert.equal(receipt.version,2);assert.equal(receipt.size_bytes,bytes.length);
+  assert.deepEqual(await readFile(options.output),bytes);
+  await assert.rejects(fetchVersion(),{code:'file_exists'});assert.equal(downloads,1);
+});
