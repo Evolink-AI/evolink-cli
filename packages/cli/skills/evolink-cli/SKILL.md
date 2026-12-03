@@ -1,6 +1,6 @@
 ---
 name: evolink-cli
-description: Generate or edit images, video, music and speech with the EvoLink CLI; discover models, quote tasks, upload references and deliver results. Also rebuild a reference ad with the user's own product and creator (the ad rebuild workflow). Applies when a terminal is available. Respect an explicitly requested different provider; exclude media analysis and repository development.
+description: Generate or edit images, video, music and speech with the EvoLink CLI; discover models, quote tasks, upload references and deliver results. Refresh an ad the user owns with a new opening or rebuild a reference ad with their product and creator. Applies when a terminal is available. Respect an explicitly requested different provider; exclude media analysis and repository development.
 ---
 
 <!-- evolink-media-cli-owned -->
