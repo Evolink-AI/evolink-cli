@@ -49,7 +49,7 @@ const COMMANDS = {
     template: { ...string('Filename placeholders: {task_id}, {index}, {kind}, {ext}; no directories'), default: '{task_id}-{index}.{ext}' }, resume: flag,
   }],
   'ad-refresh quote': ['--ad VIDEO --photo PHOTO --mode MODE [options]', 'Create an Ad Refresh project from your ad and product photos, and show the estimate. Nothing is charged yet.', {
-    ad: string('Your own MP4 or MOV, 6–30 seconds, local file or uploaded EvoLink URL'), photo: string('Repeat for 1–3 product photos'),
+    ad: string('Your own MP4 or MOV, 6–30 seconds, local file or uploaded EvoLink URL'), photo: string('Repeat for 1–3 product photos. Each side must be 300–6000 pixels, with at least 90,000 pixels in total and a width-to-height ratio of 0.4–2.5.'),
     mode: choice(['hook_only', 'hook_and_end_card']), versions: integer(1, 3, 1), language: choice(['en','zh','es','id','ms','th','ar','pt','vi','ja','ko']),
     'selling-points': string('Your exact product claims'), recipient: string('Who the gift is for'), 'end-card-line1': string('Required for a new end card'), 'end-card-line2': string('Optional second line') }],
   'ad-refresh generate': ['--quote ID [--confirm]', 'Confirm the estimate and start. This is the only confirmation.', { quote: string('Original estimate ID'), confirm: flag }],
