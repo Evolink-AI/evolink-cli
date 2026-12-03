@@ -21,7 +21,7 @@ export async function confirmHostedRun(summary, io, signal) {
   } finally { terminal.close(); }
 }
 
-async function checkAsset(value, video) {
+export async function checkAsset(value, video) {
   requireThat(typeof value === 'string' && value.trim(), 'missing_material', 'Supply a reference video and a product photo.');
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
     let url;

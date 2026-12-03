@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {dispatch, validateCommand} from '../src/cli.mjs';
+import {State} from '../src/state.mjs';
+import {CliError} from '../src/errors.mjs';
+import {commandHelp} from '../src/help.mjs';
+
+const q='aq_'+'1'.repeat(24), r='ar_'+'2'.repeat(24), next='aq_'+'3'.repeat(24);
+const ad='https://files.evolink.ai/a.mp4', photo='https://files.evolink.ai/p.png';
+test('CLI Ad Refresh quotes the whole batch and reuses confirmation across retries and restarts',async t=>{
+  const home=await mkdtemp(join(tmpdir(),'refresh-cli-'));t.after(()=>rm(home,{recursive:true,force:true}));
+  const state=new State(home), server=new URL('http://127.0.0.1:12345/mcp');
+  let lost=true, paused=false, budget=false;const calls=[];
+  const workflows={call:async(name,args)=>{
+    calls.push({name,args});
+    if(name==='ad_refresh_quote')return {quote_id:q,estimate_uc:164075,versions:args.versions,summary:'One estimate.'};
+    if(name==='ad_refresh_generate'){
+      if(lost)throw new CliError('connection_failed','no answer');
+      return {run_id:r};
+    }
+    if(name==='ad_refresh_status')return {run_id:r,quote_id:q,status:paused?'paused':'queued',versions:2,
+      error:paused?{code:budget?'budget_exceeded':'insufficient_balance'}:null,resume_until:'2026-12-04T03:00:00Z',
+      ...(budget&&{new_quote:{quote_id:next,versions:2,estimate_uc:174075}})};
+    if(name==='ad_refresh_result')return {run_id:r,versions:[{version:1,video_url:'https://example.invalid/1.mp4'}]};
+    assert.equal(name,'ad_refresh_resume');return {run_id:r,status:'queued'};
+  }};
+  const run=(action,id,options={})=>{
+    const positionals=['ad-refresh',action,...(id?[id]:[])];
+    validateCommand(positionals,options);return dispatch(positionals,options,{server,state,workflows,ask:()=>false});
+  };
+  const options={ad,photo:[photo,photo],mode:'hook_and_end_card',versions:'2',language:'ja','end-card-line1':'New season'};
+  await run('quote',null,options);
+  assert.deepEqual(calls[0].args,{reference_url:ad,product_urls:[photo,photo],versions:2,mode:options.mode,language:'ja',end_card:{line1:'New season'}});
+  await assert.rejects(run('generate',null,{quote:q,json:true}),{code:'confirmation_required'});
+  assert.equal(calls.length,1);
+  await assert.rejects(run('generate',null,{quote:q,confirm:true}),{code:'submission_unknown'});
+  lost=false;const generated=await run('generate',null,{quote:q,confirm:true});
+  assert.equal(generated.run_id,r);assert.equal(calls[1].args.confirmed_uc,164075);assert.equal(calls[2].args.request_id,calls[1].args.request_id);
+  assert.equal((await run('status',r)).status,'queued');
+  assert.equal((await run('result',r)).versions.length,1);
+  paused=true;await run('resume',r);await run('resume',r);
+  assert.equal(calls.at(-1).args.request_id,calls.at(-3).args.request_id);
+  budget=true;await run('resume',r);assert.equal(calls.at(-1).name,'ad_refresh_status');
+  await run('generate',null,{quote:next,confirm:true});
+  assert.equal(calls.at(-1).args.confirmed_uc,174075);assert.notEqual(calls.at(-1).args.request_id,calls[1].args.request_id);
+  for(const invalid of [{photo:[]},{photo:Array(4).fill(photo)},{versions:'0'},{mode:'hook_only'},{language:'it'},{'end-card-line1':'🎁'}])
+    await assert.rejects(run('quote',null,{...options,...invalid}));
+  for(const action of ['quote','generate','resume','status','result'])assert(commandHelp(['ad-refresh',action]));
+});
