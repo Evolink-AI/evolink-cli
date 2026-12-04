@@ -195,3 +195,42 @@ test('CLI saves successful hooks by original version including when the edited v
   assert.deepEqual(all.saved_files.map(x=>[x.kind,x.version]),[['video',1],['hook',1]]);
   assert.deepEqual(all.download_errors.map(x=>[x.kind,x.version,x.code]),[['hook',2,'file_exists'],['hook',3,'file_exists']]);
 });
+
+test('Ad Refresh downloads the finished ad and hook from the public origin in the result', async t => {
+  const { default: dns } = await import('node:dns/promises');
+  const { default: https } = await import('node:https');
+  const { EventEmitter } = await import('node:events');
+  const { Readable } = await import('node:stream');
+  const { readFile } = await import('node:fs/promises');
+  const directory = await mkdtemp(join(tmpdir(), 'refresh-public-origin-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const origin = 'https://campaign-downloads.example';
+  const version = { version: 1, video_url: origin + '/ad.mp4', hook_video_url: origin + '/hook.mp4' };
+  const bytes = Buffer.alloc(128);
+  bytes.writeUInt32BE(24);
+  bytes.write('ftypisom', 4);
+  const requests = [];
+  t.mock.method(dns, 'lookup', async hostname => {
+    assert.equal(hostname, new URL(origin).hostname);
+    return [{ address: '1.1.1.1', family: 4 }];
+  });
+  t.mock.method(https, 'request', (url, options, receive) => {
+    requests.push(url.href);
+    assert.equal(new Headers(options.headers).has('authorization'), false);
+    const request = new EventEmitter();
+    request.end = () => {
+      const response = Readable.from([bytes]);
+      response.statusCode = 200;
+      response.rawHeaders = ['Content-Type', 'video/mp4'];
+      receive(response);
+    };
+    return request;
+  });
+  const result = await dispatch(['ad-refresh', 'result', r], { index: '1', output: join(directory, 'ad.mp4') }, {
+    server: new URL('https://mcp.evolink.ai/mcp'),
+    workflows: { call: async () => ({ versions: [version], text: 'Ready.' }) },
+  });
+  assert.deepEqual(requests, [version.video_url, version.hook_video_url]);
+  assert.deepEqual(result.saved_files.map(file => file.kind), ['video', 'hook']);
+  for (const file of result.saved_files) assert.deepEqual(await readFile(file.path), bytes);
+});
