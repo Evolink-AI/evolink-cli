@@ -80,14 +80,18 @@ test('Ad Refresh result downloads the selected version once into a new MP4',asyn
   await new Promise(resolve=>host.listen(0,'127.0.0.1',resolve));
   t.after(()=>new Promise(resolve=>host.close(resolve)));
   const server=new URL('http://127.0.0.1:'+host.address().port+'/mcp');
-  let result = {failed_versions:[1,3],versions:[{version:2,video_url:server.origin+'/v2.mp4'}]};
+  const billed = "If a hook video fails, it isn't charged. Steps that finished stay charged, including reading your ad.";
+  let result = {failed_versions:[1,3],charged_uc:1100,pending_uc:0,
+    text:`Version 1 couldn't be completed.\nVersion 3 couldn't be completed.\nCharged: 0.11 credits.\n${billed}`,versions:[{version:2,video_url:server.origin+'/v2.mp4'}]};
   const workflows={call:async()=>result};
   const options={output:join(home,'chosen.mp4'),index:'2'};
   const args=['ad-refresh','result',r];validateCommand(args,options);
   const fetchVersion=()=>dispatch(args,options,{server,workflows});
   const receipt=await fetchVersion();assert.equal(receipt.version,2);
   assert.match(receipt.text,/Downloaded V2 .*\nVersion 1 couldn't be completed.\nVersion 3 couldn't be completed./);
-  assert.deepEqual(receipt.failed_versions,[1,3]);assert.equal(receipt.size_bytes,bytes.length);
+  assert.deepEqual(receipt.failed_versions,[1,3]);
+  assert.equal(receipt.charged_uc,1100);
+  assert.equal(receipt.text.split(billed).length,2);assert.equal(receipt.size_bytes,bytes.length);
   assert.deepEqual(await readFile(options.output),bytes);
   await assert.rejects(fetchVersion(),{code:'file_exists'});
   options.index='1';
