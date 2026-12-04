@@ -145,7 +145,7 @@ const NO_UPDATE_NOTICE = new Set(['setup', 'doctor', 'auth login', 'auth status'
 
 const OPTIONS = Object.fromEntries(['server', 'api-url', 'files-url', 'previous-task', 'query', 'type', 'limit', 'model', 'modality', 'view', 'product-id', 'operation', 'lifecycle', 'input', 'input-file', 'inputs-file', 'prompt', 'media-seconds',
   'pricing-source', 'pricing-parameters', 'refresh-quote', 'max-cost-usd', 'quote', 'timeout', 'status', 'since', 'until', 'page', 'ids', 'references', 'max-pages', 'output', 'output-dir', 'template', 'index', 'upload-path', 'agent',
-  'ad', 'mode', 'versions', 'language', 'selling-points', 'recipient', 'end-card-line1', 'end-card-line2',
+  'ad', 'mode', 'versions', 'language', 'selling-points', 'recipient', 'end-card-line1', 'end-card-line2', 'hook-style', 'keep-from', 'keep-to',
   'reference', 'product', 'character', 'resolution', 'locale', 'after', 'section', 'run', 'seconds', 'keyframes', 'quality', 'aspect-ratio', 'creator-images', 'step', 'purpose', 'target-file', 'attempt'].map(k => [k, { type: 'string' }]));
 OPTIONS.photo = { type: 'string', multiple: true };
 for (const k of ['json', 'token-stdin', 'no-browser', 'replace-modified', 'confirm', 'skip-estimate', 'wait', 'all', 'resume', 'help', 'version']) OPTIONS[k] = { type: 'boolean' };
@@ -172,7 +172,8 @@ export function validateCommand(args, options) {
     'tasks get': [3], 'tasks wait': [3, 'timeout'], 'tasks batch': [2, 'ids'], 'tasks list': [2, 'type', 'status', 'since', 'until', 'model', 'page', 'limit'], 'tasks resume': [2, 'quote'],
     upload: [2, 'upload-path'], 'uploads get': [3], download: [2, 'output', 'index', 'all', 'output-dir', 'template', 'resume'],
     'skills install': [2, 'agent', 'replace-modified'], 'skills status': [2, 'agent'], doctor: [1, 'agent'],
-    'ad-refresh quote': [2, 'ad', 'photo', 'mode', 'versions', 'language', 'selling-points', 'recipient', 'end-card-line1', 'end-card-line2'],
+    'ad-refresh quote': [2, 'ad', 'photo', 'mode', 'versions', 'language', 'selling-points', 'recipient', 'end-card-line1', 'end-card-line2',
+      'hook-style', 'prompt', 'keep-from', 'keep-to', 'resolution'],
     'ad-refresh generate': [2, 'quote', 'confirm'], 'ad-refresh status': [3], 'ad-refresh resume': [3], 'ad-refresh result': [3, 'output', 'index'],
     'ad-clone quote': [2, 'reference', 'product', 'character', 'resolution', 'prompt', 'locale'],
     'ad-clone generate': [2, 'quote', 'confirm', 'wait', 'timeout'], 'ad-clone resume': [3, 'confirm', 'wait', 'timeout'],

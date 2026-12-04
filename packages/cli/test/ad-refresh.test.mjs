@@ -133,3 +133,63 @@ test('Ad Refresh result downloads the selected version once into a new MP4',asyn
   assert.equal(downloads.filter(x=>x.path==='/hook-2.mp4').length,1);
 
 });
+
+test('CLI hook options keep original voice by default and forward exact quote inputs',async t=>{
+  const home=await mkdtemp(join(tmpdir(),'refresh-options-')); t.after(()=>rm(home,{recursive:true,force:true}));
+  const server=new URL('http://127.0.0.1:12345/mcp'), state=new State(home), args=['ad-refresh','quote'];
+  const seen=[], workflows={call:async(name,body)=>{
+    assert.equal(name,'ad_refresh_quote'); seen.push(body);
+    return {quote_id:q,estimate_uc:1024,versions:body.versions,summary:'Test estimate.'};
+  }};
+  const quote=options=>{
+    const flags={ad,photo:[photo],mode:'hook_only',...options}; validateCommand(args,flags);
+    return dispatch(args,flags,{server,state,workflows});
+  };
+  await quote({});
+  for(const field of ['language','hook_style','keep','resolution','prompt']) assert(!Object.hasOwn(seen[0],field));
+  const styles=['gift-recipient','specific-problem','talking-hook','mechanism-first','observable-proof',
+    'package-reveal','gift-handoff','product-cold-open','contrast-use','action-in-progress'];
+  const prompt='🎥'.repeat(2000);
+  let seed=20261204;
+  for(const style of styles) for(const resolution of ['480p','720p','1080p']) {
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    const from=seed%50/10;
+    await quote({'hook-style':style, resolution,'keep-from':String(from),'keep-to':'6.25',prompt:' '+prompt+' ',language:'id'});
+    const body=seen.at(-1);
+    assert.equal(body.hook_style,style); assert.equal(body.resolution,resolution);
+    assert.deepEqual(body.keep,{from,to:6.25}); assert.equal(body.prompt,prompt); assert.equal(body.language,'id');
+  }
+  const before=seen.length;
+  for(const invalid of [{'hook-style':'unknown'}, {language:'auto'}, {prompt:prompt+'x'}, {resolution:'360p'},
+    {'keep-from':'0'}, {'keep-to':'7'}, {'keep-from':' ','keep-to':'3'}, {'keep-from':'-1','keep-to':'3'},
+    {'keep-from':'7','keep-to':'7'}, {'keep-from':'nan','keep-to':'8'}, {'keep-from':'0','keep-to':'Infinity'}])
+    await assert.rejects(quote(invalid),{code:'invalid_option'});
+  assert.equal(seen.length,before);
+});
+
+test('CLI saves successful hooks by original version including when the edited video expired',async t=>{
+  const {createServer}=await import('node:http');
+  const home=await mkdtemp(join(tmpdir(),'success-hooks-')); t.after(()=>rm(home,{recursive:true,force:true}));
+  const bytes=Buffer.alloc(160); bytes.writeUInt32BE(24); bytes.write('ftypisom',4);
+  const paths=[];
+  const host=createServer((req,res)=>{assert.equal(req.headers.authorization,undefined);paths.push(req.url);
+    res.writeHead(200,{'content-type':'video/mp4'});res.end(bytes);});
+  await new Promise(resolve=>host.listen(0,'127.0.0.1',resolve)); t.after(()=>new Promise(resolve=>host.close(resolve)));
+  const server=new URL('http://127.0.0.1:'+host.address().port+'/mcp'),args=['ad-refresh','result',r];
+  const rows=[1,2,3].map(n=>({version:n,video_url:n===3?null:server.origin+'/ad'+n+'.mp4',
+    expires_at:'2030-02-04T01:00:00Z',hook_video_url:server.origin+'/hook'+n+'.mp4',hook_expires_at:'2030-02-05T02:30:00Z'}));
+  const result={versions:rows,text:'Shown with both deadlines.'};
+  const workflows={call:async()=>result};
+  const get=options=>dispatch(args,options,{server,workflows});
+  assert.deepEqual((await get({})).versions,rows);
+  const rec=await get({index:'2',output:join(home,'version2.mp4')});
+  assert.deepEqual(rec.saved_files.map(x=>[x.kind,x.version]),[['video',2],['hook',2]]);
+  assert.equal(rec.versions[1].hook_expires_at,rows[1].hook_expires_at);
+  assert.match(rec.text,/Saved the hook on its own:/);
+  const expired=await get({index:'3',output:join(home,'expired.mp4')});
+  assert.deepEqual(expired.saved_files.map(x=>[x.kind,x.version]),[['hook',3]]);
+  assert.deepEqual(paths,['/ad2.mp4','/hook2.mp4','/hook3.mp4']);
+  const all=await get({output:join(home,'batch.mp4')});
+  assert.deepEqual(all.saved_files.map(x=>[x.kind,x.version]),[['video',1],['hook',1]]);
+  assert.deepEqual(all.download_errors.map(x=>[x.kind,x.version,x.code]),[['hook',2,'file_exists'],['hook',3,'file_exists']]);
+});

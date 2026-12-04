@@ -1,4 +1,5 @@
 import { CliError } from './errors.mjs';
+import { hookStyles } from './ad-refresh.mjs';
 
 const choice = values => ({ type: 'string', allowed_values: values });
 const integer = (min, max, defaultValue) => ({ type: 'integer', minimum: min, maximum: max, ...(defaultValue === undefined ? {} : { default: defaultValue }) });
@@ -50,12 +51,17 @@ const COMMANDS = {
   }],
   'ad-refresh quote': ['--ad VIDEO --photo PHOTO --mode MODE [options]', 'One estimate covers every version. Estimate the AI steps for your ad and product photos. Nothing is charged yet.', {
     ad: string('Your own MP4 or MOV, 6–30 seconds, up to 100 MB, local file or uploaded EvoLink URL'), photo: string('Repeat for 1–3 product photos, up to 30 MB each. Each side must be 300–6000 pixels, with at least 90,000 pixels in total and a width-to-height ratio of 0.4–2.5.'),
-    mode: choice(['hook_only', 'hook_and_end_card']), versions: integer(1, 3, 1), language: choice(['en','zh','es','id','ms','th','ar','pt','vi','ja','ko']),
+    mode: choice(['hook_only', 'hook_and_end_card']), versions: integer(1, 3, 1), language: { ...choice(['en','zh','es','id','ms','th','ar','pt','vi','ja','ko']), description:'Language for a spoken line. Default: the language of your ad, or English.' },
+    'hook-style': { ...choice(hookStyles), description:'Hook style for every version. Leave it out and we pick the best fit for each version.' },
+    prompt: string('Your own words about the new opening, up to 2,000 characters. Product claims, prices and offers are used only as written.'),
+    'keep-from': string('First second to keep, inclusive. Use with --keep-to.'),
+    'keep-to': string('End of the kept footage in seconds, exclusive. Use with --keep-from.'),
+    resolution: { ...choice(['480p','720p','1080p']), default:'720p' },
     'selling-points': string('Your exact product claims'), recipient: string('Who the gift is for'), 'end-card-line1': string('Required for a new end card'), 'end-card-line2': string('Optional second line') }],
   'ad-refresh generate': ['--quote ID [--confirm]', 'Confirm the estimate and start.', { quote: string('Original estimate ID'), confirm: flag }],
   'ad-refresh resume': ['RUN_ID', 'Continue a paused project from the step that stopped. Finished steps are not redone or charged again.', {}],
   'ad-refresh status': ['RUN_ID', 'Show the status of an Ad Refresh project. Hook videos can take more than an hour.', {}],
-  'ad-refresh result': ['RUN_ID [--output FILE --index N]', 'Download the finished videos, one MP4 per version.', { output: string('New MP4 file path. Available standalone hooks are saved beside it under their own names.'), index: integer(1, 3, 1) }],
+  'ad-refresh result': ['RUN_ID [--output FILE --index N]', 'Download the finished videos and their new hooks: one MP4 for each version and one for each hook.', { output: string('New MP4 file path. Available standalone hooks are saved beside it under their own names.'), index: integer(1, 3, 1) }],
   'ad-clone quote': ['--reference VIDEO --product PHOTO [options]', 'Get a free account quote for one complete hosted ad. Local files are uploaded first. Use the step-by-step workflow for shot approval, comparison videos or exact partial edits.', {
     reference: string('MP4/MOV file or EvoLink URL, 2–30 seconds, up to 100 MB'), product: string('Product photo or EvoLink URL: JPG/PNG/WebP, up to 30 MB'),
     character: string('Optional photo of a consenting adult'), resolution: choice(['480p', '720p', '1080p']), prompt: string('Production instructions, up to 2,000 characters'), locale: string('Interface language') }],
@@ -108,7 +114,7 @@ export function commandHelp(positionals) {
   const [argumentsText, description, options] = entry;
   const usage = `evolink ${name}${argumentsText ? ` ${argumentsText}` : ''}`;
   const help = [`Usage: ${usage}`, '', description, '',
-    ...Object.entries(options).map(([key, spec]) => `  --${key}  ${spec.allowed_values ? spec.allowed_values.join('|') : spec.description || spec.type}${spec.minimum !== undefined ? `; ${spec.minimum}-${spec.maximum}` : ''}${spec.default !== undefined ? ` (default ${spec.default})` : ''}`),
+    ...Object.entries(options).map(([key, spec]) => `  --${key}  ${spec.allowed_values ? spec.allowed_values.join('|') + (spec.description && name === 'ad-refresh quote' ? '. ' + spec.description : '') : spec.description || spec.type}${spec.minimum !== undefined ? `; ${spec.minimum}-${spec.maximum}` : ''}${spec.default !== undefined ? ` (default ${spec.default})` : ''}`),
     '', 'Connection/output options: --server RESOURCE_URL, --api-url URL, --files-url URL, --token-stdin, --json, --help.', 'This help query needs no login and sends no request.', ''].join('\n');
   return { command: name, usage, description, options, help };
 }
