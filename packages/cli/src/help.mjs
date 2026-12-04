@@ -55,7 +55,7 @@ const COMMANDS = {
   'ad-refresh generate': ['--quote ID [--confirm]', 'Confirm the estimate and start. This is the only confirmation.', { quote: string('Original estimate ID'), confirm: flag }],
   'ad-refresh resume': ['RUN_ID', 'Continue a paused project from the step that stopped. Finished steps are not redone or charged again.', {}],
   'ad-refresh status': ['RUN_ID', 'Show the status of an Ad Refresh project. Hook videos can take more than an hour.', {}],
-  'ad-refresh result': ['RUN_ID [--output FILE --index N]', 'Get each finished MP4 link, or download a version to a new file.', { output: string('New MP4 file path'), index: integer(1, 3, 1) }],
+  'ad-refresh result': ['RUN_ID [--output FILE --index N]', 'Download the finished videos, one MP4 per version.', { output: string('New MP4 file path'), index: integer(1, 3, 1) }],
   'ad-clone quote': ['--reference VIDEO --product PHOTO [options]', 'Get a free account quote for one complete hosted ad. Local files are uploaded first. Use the step-by-step workflow for shot approval, comparison videos or exact partial edits.', {
     reference: string('MP4/MOV file or EvoLink URL, 2–30 seconds, up to 100 MB'), product: string('Product photo or EvoLink URL: JPG/PNG/WebP, up to 30 MB'),
     character: string('Optional photo of a consenting adult'), resolution: choice(['480p', '720p', '1080p']), prompt: string('Production instructions, up to 2,000 characters'), locale: string('Interface language') }],

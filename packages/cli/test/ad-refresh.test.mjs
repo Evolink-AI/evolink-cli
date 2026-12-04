@@ -80,12 +80,20 @@ test('Ad Refresh result downloads the selected version once into a new MP4',asyn
   await new Promise(resolve=>host.listen(0,'127.0.0.1',resolve));
   t.after(()=>new Promise(resolve=>host.close(resolve)));
   const server=new URL('http://127.0.0.1:'+host.address().port+'/mcp');
-  const workflows={call:async()=>({versions:[1,2].map(version=>({version,video_url:server.origin+'/v'+version+'.mp4'}))})};
+  let result = {failed_versions:[1,3],versions:[{version:2,video_url:server.origin+'/v2.mp4'}]};
+  const workflows={call:async()=>result};
   const options={output:join(home,'chosen.mp4'),index:'2'};
   const args=['ad-refresh','result',r];validateCommand(args,options);
   const fetchVersion=()=>dispatch(args,options,{server,workflows});
-  const receipt=await fetchVersion();assert.equal(receipt.version,2);assert.equal(receipt.size_bytes,bytes.length);
+  const receipt=await fetchVersion();assert.equal(receipt.version,2);
+  assert.match(receipt.text,/Downloaded V2 .*\nVersion 1 couldn't be completed.\nVersion 3 couldn't be completed./);
+  assert.deepEqual(receipt.failed_versions,[1,3]);assert.equal(receipt.size_bytes,bytes.length);
   assert.deepEqual(await readFile(options.output),bytes);
   await assert.rejects(fetchVersion(),{code:'file_exists'});
+  options.index='1';
+  await assert.rejects(fetchVersion(),{code:'version_failed', message:/Version 1 couldn't be completed/});
+  result={status:'failed',versions:[],error:{code:'generation_failed'},failed_versions:[1,2],
+    text:"None of your 2 versions could be completed.\nError code: generation_failed"};
+  await assert.rejects(fetchVersion(),{code:'generation_failed', message:/None of your 2 versions/});
   assert.deepEqual(downloads,[{path:'/v2.mp4',authorization:undefined}]);
 });

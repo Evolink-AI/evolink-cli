@@ -84,8 +84,14 @@ export async function adRefresh(action, id, options, context) {
   requireThat(Number.isInteger(index) && index >= 1 && index <= 3, 'invalid_option', 'Choose a version from 1 to 3.');
   const row = await call('result', {run_id: id});
   if (!options.output) return row;
+  if (row.status === 'failed') {
+    throw new CliError(row.error?.code ?? 'result_not_found', row.text, {run_id:id, failed_versions:row.failed_versions});
+  }
+  const failures = (row.failed_versions ?? []).map(number => `Version ${number} couldn't be completed.`);
+  requireThat(!row.failed_versions?.includes(index), 'version_failed', failures.join('\n'));
   const version = row.versions?.find(v => v.version === index);
   requireThat(version?.video_url, 'result_not_found', 'This project has no such version.');
   const receipt = await download(id, options.output, { server, signal, task: {status: 'completed', results: [{kind: 'video', url: version.video_url}]} });
-  return { ok: true, run_id: id, version: index, path: receipt.path, size_bytes: receipt.size_bytes, sha256: receipt.sha256 };
+  return { ok: true, run_id: id, version: index, path: receipt.path, size_bytes: receipt.size_bytes, sha256: receipt.sha256,
+    ...(failures.length && {failed_versions: row.failed_versions, text: [`Downloaded V${index} to ${receipt.path}.`, ...failures].join('\n')}) };
 }

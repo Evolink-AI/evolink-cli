@@ -236,6 +236,8 @@ const mutants = [
   ['workflow-commands-shown', 'src/workflow.mjs', '...lines, \'\', result.text', 'result.text'],
   ['ad-refresh-approved-amount', 'src/ad-refresh.mjs', 'confirmed_uc: saved.estimate_uc', 'confirmed_uc: saved.estimate_uc + 1'],
   ['ad-refresh-retry-id', 'src/ad-refresh.mjs', 'const request_id = journal;', 'const request_id = crypto.randomUUID();'],
+  ['ad-refresh-failed-download', 'src/ad-refresh.mjs', "!row.failed_versions?.includes(index)", "true"],
+  ['ad-refresh-failed-batch', 'src/ad-refresh.mjs', "row.status === 'failed'", "false"],
   ['ad-refresh-download-version', 'src/ad-refresh.mjs', 'v.version === index', 'v.version === 1'],
   ['workflow-target-forwarded', 'src/workflow.mjs', '...(target !== undefined ? { target } : {}), ', ''],
   ['workflow-empty-target', 'src/workflow.mjs', "requireThat(target.trim(), 'invalid_input', 'The target file is empty.');", ''],
