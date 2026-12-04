@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { hash } from './state.mjs';
 import { checkAsset } from './ad-clone.mjs';
 import { upload, download } from './files.mjs';
@@ -84,16 +85,49 @@ export async function adRefresh(action, id, options, context) {
   requireThat(Number.isInteger(index) && index >= 1 && index <= 3, 'invalid_option', 'Choose a version from 1 to 3.');
   const row = await call('result', {run_id: id});
   if (!options.output) return row;
-  if (row.status === 'failed') {
-    throw new CliError(row.error?.code ?? 'result_not_found', row.text, {run_id:id, failed_versions:row.failed_versions});
-  }
-  const failures = (row.failed_versions ?? []).map(number => `Version ${number} couldn't be completed.`);
-  const deliverySummary = row.text || failures.join('\n');
-  requireThat(!row.failed_versions?.includes(index), 'version_failed', deliverySummary);
+  const failures = row.failed_versions ?? [];
+  const hooks = (row.hook_clips ?? []).filter(clip => Number.isInteger(clip.version) && clip.version >= 1 && clip.version <= 3
+    && failures.includes(clip.version) && (options.index === undefined || clip.version === index));
   const version = row.versions?.find(v => v.version === index);
-  requireThat(version?.video_url, 'result_not_found', 'This project has no such version.');
-  const receipt = await download(id, options.output, { server, signal, task: {status: 'completed', results: [{kind: 'video', url: version.video_url}]} });
-  return { ok: true, run_id: id, version: index, path: receipt.path, size_bytes: receipt.size_bytes, sha256: receipt.sha256,
-    ...(failures.length > 0 && {failed_versions: row.failed_versions, charged_uc: row.charged_uc, pending_uc: row.pending_uc,
-      text: [`Downloaded V${index} to ${receipt.path}.`, deliverySummary].join('\n')}) };
+  const targets = [];
+  if (version?.video_url) targets.push({kind:'video', version:index, url:version.video_url, path:options.output});
+  for (const clip of hooks) {
+    if (clip.video_url) targets.push({kind:'hook', version:clip.version, url:clip.video_url,
+      path:path.join(path.dirname(options.output), `Ad-Refresh-${id}-v${clip.version}-hook.mp4`)});
+  }
+  let summary = row.text || failures.map(n => `Version ${n} couldn't be completed.`).join('\n');
+  if (!targets.length) {
+    if (hooks.length) return {...row,ok:false,downloaded:false,text:summary,
+      error:row.error ?? {code:'version_failed',message:`Version ${index} couldn't be completed.`}};
+    if (row.status === 'failed') throw new CliError(row.error?.code ?? 'result_not_found', summary,
+      {run_id:id, failed_versions:failures});
+    requireThat(!failures.includes(index), 'version_failed', summary);
+    throw new CliError('result_not_found', 'This project has no such version.');
+  }
+  const paths = targets.map(target => path.resolve(target.path).toLowerCase());
+  requireThat(new Set(paths).size === paths.length, 'duplicate_output_path', 'Choose a finished video filename different from the standalone hook filename.');
+  const saved = [], errors = [];
+  for (const target of targets) {
+    try {
+      const file = await download(id,target.path,{server,signal,task:{status:'completed',results:[{kind:'video',url:target.url}]}});
+      saved.push({kind:target.kind, version:target.version, path:file.path, size_bytes:file.size_bytes, sha256:file.sha256});
+      if (target.kind === 'hook') {
+        const link = 'You can download the hook and add it to your ad yourself: ' + target.url;
+        const line = 'Saved the hook on its own: ' + file.path;
+        summary = summary.includes(link) ? summary.replace(link, () => line) : [summary,line].join('\n');
+      } else if (failures.length) summary = [`Downloaded V${index} to ${file.path}.`,summary].join('\n');
+    } catch (error) {
+      if (targets.length === 1 || signal?.aborted) throw error;
+      errors.push({kind:target.kind,version:target.version,code:error.code ?? 'download_failed'});
+    }
+  }
+  if (errors.length) {
+    const message = errors.map(e => `Could not save V${e.version} (${e.kind}): ${e.code}. Retry that version with --index ${e.version}.`).join('\n');
+    return {ok:false, run_id:id,saved_files:saved,download_errors:errors,text:[summary,message].join('\n'),
+      error:{code:'download_incomplete',message}};
+  }
+  const receipt = saved[0];
+  return {ok:true,run_id:id, version:receipt.version,path:receipt.path,size_bytes:receipt.size_bytes,sha256:receipt.sha256,
+    ...(failures.length > 0 && {status:row.status,failed_versions:failures,charged_uc:row.charged_uc,pending_uc:row.pending_uc,
+      ...(hooks.length > 0 && {hook_clips:hooks,saved_files:saved}),text:summary})};
 }

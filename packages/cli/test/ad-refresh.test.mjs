@@ -100,4 +100,34 @@ test('Ad Refresh result downloads the selected version once into a new MP4',asyn
     text:"None of your 2 versions could be completed.\nError code: generation_failed"};
   await assert.rejects(fetchVersion(),{code:'generation_failed', message:/None of your 2 versions/});
   assert.deepEqual(downloads,[{path:'/v2.mp4',authorization:undefined}]);
+  const clip=(version,stage) => ({version,failed_stage:stage,task_id:'task-example-'+version,
+    video_url:server.origin+'/hook-'+version+'.mp4',expires_at:'2030-01-01T00:00:00Z'});
+  const first=clip(1,'editing'), second=clip(2,'storage');
+  const reason="We made its new hook, but couldn't finish editing it into your ad.";
+  result={status:'failed',versions:[],error:{code:'processing_failed'},failed_versions:[1,2],hook_clips:[first,second],
+    text:`None of your 2 versions could be completed.\nVersion 1 couldn't be completed.\n${reason} You can download the hook and add it to your ad yourself: ${first.video_url}`};
+  const savedHook=await fetchVersion();
+  assert.equal(savedHook.status,'failed');
+  assert.deepEqual(savedHook.saved_files.map(x=>[x.kind,x.version]),[['hook',1]]);
+  assert.equal(savedHook.path,join(home,`Ad-Refresh-${r}-v1-hook.mp4`));
+  assert.deepEqual(await readFile(savedHook.path),bytes);
+  assert.ok(savedHook.text.includes(reason+' Saved the hook on its own: '+savedHook.path));
+  result.hook_clips=[{...first,video_url:null,expires_at:null}];
+  result.text='Search https://evolink.ai/dashboard/logs for task ID '+first.task_id;
+  const taskOnly=await fetchVersion();
+  assert.equal(taskOnly.ok,false);assert.equal(taskOnly.downloaded,false);assert.equal(taskOnly.hook_clips[0].task_id,first.task_id);
+  assert.equal(downloads.length,2);
+  delete options.index;
+  options.output=join(home,'batch-v1.mp4');
+  result={status:'completed',versions:[{version:1,video_url:server.origin+'/v1.mp4'}],failed_versions:[2,3],
+    hook_clips:[second,{...clip(3,'storage'),video_url:null,expires_at:null}],text:"Version 2 couldn't be completed.\nVersion 3 couldn't be completed."};
+  const batch=await fetchVersion();
+  assert.deepEqual(batch.saved_files.map(x=>[x.kind,x.version]),[['video',1],['hook',2]]);
+  assert.deepEqual(await readFile(batch.saved_files[1].path),bytes);
+  options.output=join(home,'new-v1.mp4');
+  const overlap=await fetchVersion();
+  assert.equal(overlap.ok,false);assert.equal(overlap.saved_files[0].path,options.output);
+  assert.equal(overlap.download_errors[0].code,'file_exists');
+  assert.equal(downloads.filter(x=>x.path==='/hook-2.mp4').length,1);
+
 });
