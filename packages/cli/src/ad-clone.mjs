@@ -12,6 +12,13 @@ const runId = /^ar_[0-9a-f]{24}$/;
 const uncertain = new Set(['submission_unknown', 'connection_failed', 'workflow_unavailable', 'unsupported_response', 'interrupted']);
 const hosts = new Set(['files.evolink.ai', 'cdn.evolink.ai', 'media.evolink.ai']);
 
+// Earlier hosted quotes appended upload terms after the result-retention line.
+function paymentSummary(summary) {
+  const lastLine = '\nResults are available for up to 7 days. The completed run shows their exact expiry.';
+  const at = summary.lastIndexOf(lastLine);
+  return at < 0 ? summary : summary.slice(0, at + lastLine.length);
+}
+
 export async function confirmHostedRun(summary, io, signal) {
   if (!io.stdin.isTTY || !io.stderr.isTTY) return false;
   const terminal = createInterface({ input: io.stdin, output: io.stderr });
@@ -79,9 +86,10 @@ export async function adClone(action, id, options, context) {
       resolution: options.resolution ?? '720p', ...(options.prompt && { prompt: options.prompt }), ...(options.locale && { locale: options.locale }) });
     requireThat(quoteId.test(quoted.quote_id) && typeof quoted.quote_receipt === 'string' && typeof quoted.summary === 'string',
       'unsupported_response', 'The service did not return a complete quote.');
-    await state.write('ad-clone', hash([account, quoted.quote_id]), { quote_receipt: quoted.quote_receipt, summary: quoted.summary });
-    const { quote_receipt, ...display } = quoted;
-    return { ...display, text: quoted.summary };
+    const { quote_receipt, terms_required, terms_summary, terms_version, ...display } = quoted;
+    const summary = paymentSummary(quoted.summary);
+    await state.write('ad-clone', hash([account, quoted.quote_id]), { quote_receipt, summary });
+    return { ...display, summary, text: summary };
   }
 
   const generating = action === 'generate';
@@ -97,10 +105,10 @@ export async function adClone(action, id, options, context) {
   const field = generating ? 'generate' : 'resume';
   const replay = current.status === 'awaiting_grant' && stored?.[field]?.request_id;
   if (current.status === 'awaiting_grant' && !replay) return finish(current);
-  if (generating) requireThat(stored?.quote_receipt, 'quote_not_found', 'Use the CLI login and device that saved this quote.');
+  if (generating) requireThat(stored?.quote_receipt && typeof stored.summary === 'string', 'quote_not_found', 'Use the CLI login and device that saved this quote.');
   const round = current.status === 'awaiting_grant' ? stored?.resume?.round : current.round;
   if (!generating && !Number.isInteger(round)) return finish(current);
-  const summary = generating ? stored.summary : 'Continue run ' + id + ' under quote ' + quote + '? The whole run is capped at ' + current.approved_credits + ' credits, including completed steps already charged.';
+  const summary = generating ? paymentSummary(stored.summary) : 'Continue run ' + id + ' under quote ' + quote + '? The whole run is capped at ' + current.approved_credits + ' credits, including completed steps already charged.';
   if (!generating) requireThat(typeof current.approved_credits === 'string' && Number(current.approved_credits) > 0,
     'unsupported_response', 'The service did not return a verified spending cap.');
   const approved = replay || options.confirm || (!options.json && !options['token-stdin'] && await ask?.(summary));

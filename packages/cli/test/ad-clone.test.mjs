@@ -19,7 +19,7 @@ async function setup(t) {
   const credentials = { access: async () => ({ binding: model.binding, access_token: 'private-test-value' }) };
   const workflows = { call: async (name, args) => {
     model.calls.push({ name, args });
-    if (name === 'ad_clone_quote') return { ok: true, quote_id: q, quote_receipt: 'sealed.receipt', summary: 'At most 12.3456 credits. Terms v1.' };
+    if (name === 'ad_clone_quote') return { ok: true, quote_id: q, quote_receipt: 'sealed.receipt', terms_required: true, terms_version: 'v1', terms_summary: ['Terms v1.'], summary: 'At most 12.3456 credits.\nResults are available for up to 7 days. The completed run shows their exact expiry.\nTerms v1.' };
     if (name === 'ad_clone_get_run') return args.quote_id || args.run_id ? model.current : { runs: [], next_cursor: null };
     const journal = join(home, 'ad-clone', (await readdir(join(home, 'ad-clone')))[0]);
     assert.ok((await readFile(journal, 'utf8')).includes(args.request_id), 'request was recorded before dispatch');
@@ -39,7 +39,16 @@ test('ad-clone: summaries and six commands, explicit approval, lost response and
   const { run, model, home } = await setup(t);
   assert.equal(commandHelp(['ad-clone']).subcommands.length, 6);
   const quote = await run('quote', null, { reference, product, prompt: 'Keep the opening' });
-  assert.equal(quote.quote_receipt, undefined); assert.match(quote.text, /Terms v1/);
+  assert.equal(quote.quote_receipt, undefined); assert.match(quote.text, /12.3456 credits/); assert.doesNotMatch(JSON.stringify(quote), /Terms v1|terms_summary|terms_version/);
+  const dir=join(home,'ad-clone'), file=join(dir,(await readdir(dir))[0]);
+  const old=JSON.parse(await readFile(file,'utf8'));
+  old.summary+='\nTerms v1.';
+  await writeFile(file,JSON.stringify(old));
+  await assert.rejects(run('generate', null, {quote:q}, {ask: async text=>{
+    assert.match(text,/12.3456 credits/);
+    assert.doesNotMatch(text,/Terms v1/);
+    return false;
+  }}), {code:'confirmation_required'});
   await assert.rejects(run('generate', null, { quote: q, json: true }, { ask: () => assert.fail('JSON prompted') }), { code: 'confirmation_required' });
   assert.equal(model.calls.some(c => c.name === 'ad_clone_generate'), false);
   model.lose = true;

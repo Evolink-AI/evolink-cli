@@ -112,9 +112,7 @@ export async function adRefresh(action, id, options, context) {
       const file = await download(id,target.path,{server,signal,task:{status:'completed',results:[{kind:'video',url:target.url}]}});
       saved.push({kind:target.kind, version:target.version, path:file.path, size_bytes:file.size_bytes, sha256:file.sha256});
       if (target.kind === 'hook') {
-        const link = 'You can download the hook and add it to your ad yourself: ' + target.url;
-        const line = 'Saved the hook on its own: ' + file.path;
-        summary = summary.includes(link) ? summary.replace(link, () => line) : [summary,line].join('\n');
+        summary = [summary, 'Saved the hook on its own: ' + file.path].join('\n');
       } else if (failures.length) summary = [`Downloaded V${index} to ${file.path}.`,summary].join('\n');
     } catch (error) {
       if (targets.length === 1 || signal?.aborted) throw error;

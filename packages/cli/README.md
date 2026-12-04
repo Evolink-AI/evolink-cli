@@ -214,7 +214,7 @@ All-result downloads accept up to 50 results. `--template '{task_id}-{index}.{ex
 
 ## Hosted Ad Clone
 
-Pilot accounts can request a complete ad from a reference video and a product photo. The quote shows the production instructions, account spending cap and any terms that need approval. Quote, get, list and wait are free. Use the step-by-step workflow for shot approval, comparison videos and exact partial edits.
+Pilot accounts can request a complete ad from a reference video and a product photo. The quote shows the production instructions and account spending cap. Quote, get, list and wait are free. Use the step-by-step workflow for shot approval, comparison videos and exact partial edits.
 
 ```sh
 evolink ad-clone quote --reference reference.mp4 --product product.jpg --resolution 720p

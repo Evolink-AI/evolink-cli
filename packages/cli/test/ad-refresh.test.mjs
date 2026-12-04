@@ -105,13 +105,15 @@ test('Ad Refresh result downloads the selected version once into a new MP4',asyn
   const first=clip(1,'editing'), second=clip(2,'storage');
   const reason="We made its new hook, but couldn't finish editing it into your ad.";
   result={status:'failed',versions:[],error:{code:'processing_failed'},failed_versions:[1,2],hook_clips:[first,second],
-    text:`None of your 2 versions could be completed.\nVersion 1 couldn't be completed.\n${reason} You can download the hook and add it to your ad yourself: ${first.video_url}`};
+    text:`None of your 2 versions could be completed.\nVersion 1 couldn't be completed.\n${reason} You can download the hook and add it to your ad yourself: ${first.video_url} (download by ${first.expires_at})`};
   const savedHook=await fetchVersion();
   assert.equal(savedHook.status,'failed');
   assert.deepEqual(savedHook.saved_files.map(x=>[x.kind,x.version]),[['hook',1]]);
   assert.equal(savedHook.path,join(home,`Ad-Refresh-${r}-v1-hook.mp4`));
   assert.deepEqual(await readFile(savedHook.path),bytes);
-  assert.ok(savedHook.text.includes(reason+' Saved the hook on its own: '+savedHook.path));
+  assert.ok(savedHook.text.includes(reason));
+  assert.ok(savedHook.text.includes(first.video_url+' (download by '+first.expires_at+')'));
+  assert.ok(savedHook.text.includes('Saved the hook on its own: '+savedHook.path));
   result.hook_clips=[{...first,video_url:null,expires_at:null}];
   result.text='Search https://evolink.ai/dashboard/logs for task ID '+first.task_id;
   const taskOnly=await fetchVersion();
