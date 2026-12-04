@@ -8,7 +8,15 @@ import { USER_AGENT } from './network.mjs';
  * The CLI sends one JSON-RPC tools/call with the login token and prints what comes back.
  */
 
-/** How the tool names in workflow rules map to this CLI. Shown with every rules answer. */
+const AD_REFRESH_COMMANDS = Object.freeze({
+  ad_refresh_quote: 'evolink ad-refresh quote --ad VIDEO --photo PHOTO --mode MODE --json',
+  ad_refresh_generate: 'evolink ad-refresh generate --quote QUOTE_ID --confirm --json',
+  ad_refresh_status: 'evolink ad-refresh status RUN_ID --json',
+  ad_refresh_resume: 'evolink ad-refresh resume RUN_ID --json',
+  ad_refresh_result: 'evolink ad-refresh result RUN_ID --json',
+});
+
+/** Commands for the original media workflow rules. */
 export const WORKFLOW_COMMANDS = Object.freeze({
   get_media_workflow: 'evolink workflow rules NAME [--section ID] [--run RUN_ID] --json',
   'get_media_workflow with estimate': 'evolink workflow estimate NAME --run RUN_ID --seconds N --keyframes N [--quality 480p|720p|1080p|4k] [--aspect-ratio 9:16] [--creator-images N] --json',
@@ -25,14 +33,11 @@ export const WORKFLOW_COMMANDS = Object.freeze({
   make_frames: 'not in the CLI: extract frames, crops and contact sheets with local ffmpeg',
 });
 
-const COMMANDS_TEXT = ['In this CLI the tools named in the rules are these commands:',
-  ...Object.entries(WORKFLOW_COMMANDS).map(([tool, command]) => `  ${tool}: ${command}`)].join('\n');
-
 /** Results a failed call still carries for the assistant: they are passed on whole, not shortened like an error. */
 const KEPT_FAILURES = new Set(['analysis_truncated']);
 /** Categories that say only what kind of failure it was; the service's code then names the cause. */
 const BROAD_CATEGORIES = new Set(['invalid_request', 'server_error', 'not_found', 'analysis_incomplete']);
-const freeTools = new Set(['get_media_workflow', 'get_video_analysis', 'record_workflow_delivery', 'ad_clone_quote', 'ad_clone_get_run']);
+const freeTools = new Set(['get_media_workflow', 'get_video_analysis', 'record_workflow_delivery', 'ad_clone_quote', 'ad_clone_get_run', 'ad_refresh_quote', 'ad_refresh_status', 'ad_refresh_result']);
 const UNKNOWN_SUBMISSION = 'The run may already have started. Look up the original quote before retrying.';
 const NOT_OFFERED = 'This EvoLink service does not offer workflows for this login yet. Nothing was charged.';
 const REFUSED_VALUES = 'The EvoLink workflow service does not accept these values. Check the workflow name and the options against the workflow rules. Nothing was charged.';
@@ -114,7 +119,9 @@ export class Workflows {
 
   async rules(workflow, { section, run } = {}) {
     const result = await this.call('get_media_workflow', { workflow, ...(section !== undefined ? { section } : {}), ...(run !== undefined ? { run_id: run } : {}) });
-    return { ...result, cli_commands: WORKFLOW_COMMANDS, text: `${COMMANDS_TEXT}\n\n${result.text}` };
+    const commands = workflow === 'ad-refresh' ? AD_REFRESH_COMMANDS : WORKFLOW_COMMANDS;
+    const lines = Object.entries(commands).map(([tool, command]) => `  ${tool}: ${command}`);
+    return { ...result, cli_commands: commands, text: ['In this CLI the tools named in the rules are these commands:', ...lines, '', result.text].join('\n') };
   }
 
   async estimate(workflow, { run, seconds, keyframes, quality, aspectRatio, creatorImages } = {}) {

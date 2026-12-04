@@ -1,4 +1,5 @@
 import { CliError } from './errors.mjs';
+import { hookStyles } from './ad-refresh.mjs';
 
 const choice = values => ({ type: 'string', allowed_values: values });
 const integer = (min, max, defaultValue) => ({ type: 'integer', minimum: min, maximum: max, ...(defaultValue === undefined ? {} : { default: defaultValue }) });
@@ -48,10 +49,23 @@ const COMMANDS = {
     output: string('New file path, for a single result'), index: integer(1, 50, 1), all: flag, 'output-dir': string('Directory, required with all'),
     template: { ...string('Filename placeholders: {task_id}, {index}, {kind}, {ext}; no directories'), default: '{task_id}-{index}.{ext}' }, resume: flag,
   }],
+  'ad-refresh quote': ['--ad VIDEO --photo PHOTO --mode MODE [options]', 'One estimate covers every version. Estimate the AI steps for your ad and product photos. Nothing is charged yet.', {
+    ad: string('Your own MP4 or MOV, 6–30 seconds, up to 100 MB, local file or uploaded EvoLink URL'), photo: string('Repeat for 1–3 product photos, up to 30 MB each. Each side must be 300–6000 pixels, with at least 90,000 pixels in total and a width-to-height ratio of 0.4–2.5.'),
+    mode: choice(['hook_only', 'hook_and_end_card']), versions: integer(1, 3, 1), language: { ...choice(['en','zh','es','id','ms','th','ar','pt','vi','ja','ko']), description:'Language for a spoken line. Default: the language of your ad, or English.' },
+    'hook-style': { ...choice(hookStyles), repeatable:true, description:'Repeat for up to one different hook style per version, in version order. Leave it out and we pick a different style for each version.' },
+    prompt: string('Your own words about the new opening, up to 2,000 characters. Product claims, prices and offers are used only as written.'),
+    'keep-from': string('First second to keep, inclusive. Use with --keep-to.'),
+    'keep-to': string('End of the kept footage in seconds, exclusive. Use with --keep-from.'),
+    resolution: { ...choice(['480p','720p','1080p']), default:'720p', description:'A higher resolution may cost more; the estimate shows the price.' },
+    'selling-points': string('Your exact product claims'), recipient: string('Who the gift is for'), 'end-card-line1': string('Required for a new end card'), 'end-card-line2': string('Optional second line') }],
+  'ad-refresh generate': ['--quote ID [--confirm]', 'Confirm the estimate and start.', { quote: string('Original estimate ID'), confirm: flag }],
+  'ad-refresh resume': ['RUN_ID', 'Continue a paused project from the step that stopped. Finished steps are not redone or charged again.', {}],
+  'ad-refresh status': ['RUN_ID', 'Show the status of an Ad Refresh project. Hook videos can take more than an hour.', {}],
+  'ad-refresh result': ['RUN_ID [--output FILE --index N]', 'Download the finished videos and their new hooks: one MP4 for each version and one for each hook. Public download links are valid for 7 days.', { output: string('New MP4 file path. Available standalone hooks are saved beside it under their own names.'), index: integer(1, 3, 1) }],
   'ad-clone quote': ['--reference VIDEO --product PHOTO [options]', 'Get a free account quote for one complete hosted ad. Local files are uploaded first. Use the step-by-step workflow for shot approval, comparison videos or exact partial edits.', {
     reference: string('MP4/MOV file or EvoLink URL, 2–30 seconds, up to 100 MB'), product: string('Product photo or EvoLink URL: JPG/PNG/WebP, up to 30 MB'),
     character: string('Optional photo of a consenting adult'), resolution: choice(['480p', '720p', '1080p']), prompt: string('Production instructions, up to 2,000 characters'), locale: string('Interface language') }],
-  'ad-clone generate': ['--quote ID [--confirm] [--wait]', 'Paid. Approve the complete saved quote and its terms. A confirmed run continues after logout.', { quote: string('Original quote ID'), confirm: flag, wait: flag, timeout: integer(1, 86400, 1800) }],
+  'ad-clone generate': ['--quote ID [--confirm] [--wait]', 'Paid. Approve the complete saved quote. A confirmed run continues after logout.', { quote: string('Original quote ID'), confirm: flag, wait: flag, timeout: integer(1, 86400, 1800) }],
   'ad-clone get': ['RUN_ID | --quote ID', 'Look up a run or recover the original submission by quote. Free.', { quote: string('Original quote ID') }],
   'ad-clone wait': ['RUN_ID [--timeout SECONDS]', 'Wait for a hosted run. Ctrl-C detaches locally. Free.', { timeout: integer(1, 86400, 1800) }],
   'ad-clone resume': ['RUN_ID [--confirm] [--wait]', 'Paid. Approve continuing this run under its original cap.', { confirm: flag, wait: flag, timeout: integer(1, 86400, 1800) }],
@@ -100,7 +114,7 @@ export function commandHelp(positionals) {
   const [argumentsText, description, options] = entry;
   const usage = `evolink ${name}${argumentsText ? ` ${argumentsText}` : ''}`;
   const help = [`Usage: ${usage}`, '', description, '',
-    ...Object.entries(options).map(([key, spec]) => `  --${key}  ${spec.allowed_values ? spec.allowed_values.join('|') : spec.description || spec.type}${spec.minimum !== undefined ? `; ${spec.minimum}-${spec.maximum}` : ''}${spec.default !== undefined ? ` (default ${spec.default})` : ''}`),
+    ...Object.entries(options).map(([key, spec]) => `  --${key}  ${spec.allowed_values ? spec.allowed_values.join('|') + (spec.description && name === 'ad-refresh quote' ? '. ' + spec.description : '') : spec.description || spec.type}${spec.minimum !== undefined ? `; ${spec.minimum}-${spec.maximum}` : ''}${spec.default !== undefined ? ` (default ${spec.default})` : ''}`),
     '', 'Connection/output options: --server RESOURCE_URL, --api-url URL, --files-url URL, --token-stdin, --json, --help.', 'This help query needs no login and sends no request.', ''].join('\n');
   return { command: name, usage, description, options, help };
 }

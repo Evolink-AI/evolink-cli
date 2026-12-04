@@ -233,7 +233,18 @@ const mutants = [
   ['workflow-result-whole', 'src/workflow.mjs', '      return { ...data, text };\n    }\n    throw new CliError', '      return { ...data, text: safeMessage(text) };\n    }\n    throw new CliError'],
   ['workflow-unmarked-result', 'src/workflow.mjs', 'if (data.ok !== true) throw unreadable(name);', ''],
   ['workflow-run-forwarded', 'src/workflow.mjs', "...(section !== undefined ? { section } : {}), ...(run !== undefined ? { run_id: run } : {}) });", "...(section !== undefined ? { section } : {}) });"],
-  ['workflow-commands-shown', 'src/workflow.mjs', 'text: `${COMMANDS_TEXT}\\n\\n${result.text}` };', 'text: result.text };'],
+  ['workflow-commands-shown', 'src/workflow.mjs', '...lines, \'\', result.text', 'result.text'],
+  ['ad-refresh-hook-style', 'src/ad-refresh.mjs', '{hook_style:styles}', '{hook_style:[...styles].reverse()}'],
+  ['ad-refresh-prompt-length', 'src/ad-refresh.mjs', '[...prompt].length <= 2000', 'prompt.length <= 2000'],
+  ['ad-refresh-keep-order', 'src/ad-refresh.mjs', 'keep.from < keep.to', 'keep.from <= keep.to'],
+  ['ad-refresh-success-hook', 'src/ad-refresh.mjs', 'video_url:v.hook_video_url', 'video_url:v.video_url'],
+  ['ad-refresh-approved-amount', 'src/ad-refresh.mjs', 'confirmed_uc: saved.estimate_uc', 'confirmed_uc: saved.estimate_uc + 1'],
+  ['ad-refresh-retry-id', 'src/ad-refresh.mjs', 'const request_id = journal;', 'const request_id = crypto.randomUUID();'],
+  ['ad-refresh-hook-selection', 'src/ad-refresh.mjs', '(options.index === undefined || clip.version === index)', 'true'],
+  ['ad-refresh-hook-saved', 'src/ad-refresh.mjs', 'if (clip.video_url) targets.push', 'if (false) targets.push'],
+  ['ad-refresh-failed-download', 'src/ad-refresh.mjs', "!failures.includes(index)", "true"],
+  ['ad-refresh-failed-batch', 'src/ad-refresh.mjs', "row.status === 'failed'", "false"],
+  ['ad-refresh-download-version', 'src/ad-refresh.mjs', 'v.version === index', 'v.version === 1'],
   ['workflow-target-forwarded', 'src/workflow.mjs', '...(target !== undefined ? { target } : {}), ', ''],
   ['workflow-empty-target', 'src/workflow.mjs', "requireThat(target.trim(), 'invalid_input', 'The target file is empty.');", ''],
   ['workflow-target-size', 'src/workflow.mjs', 'requireThat(stat.size <= MAX_TARGET_BYTES,', 'requireThat(true,'],
@@ -341,6 +352,7 @@ for (const [name, file, before, after] of selected) {
       : name.startsWith('attribution-command-') ? ['workflow.test.mjs']
       : name.startsWith('attribution-') ? ['e2e.test.mjs']
       : name.startsWith('workflow-') ? ['workflow.test.mjs']
+      : name.startsWith('ad-refresh-') ? ['ad-refresh.test.mjs']
       : name.startsWith('balance-short-') ? ['balance-shortfall.test.mjs']
       : name.startsWith('account-pricing-') ? ['account-pricing.test.mjs']
       : ['media.test.mjs', 'auth.test.mjs', 'acceptance.test.mjs', 'readiness.test.mjs', 'setup.test.mjs', 'skills.test.mjs'];
