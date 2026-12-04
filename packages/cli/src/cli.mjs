@@ -148,6 +148,7 @@ const OPTIONS = Object.fromEntries(['server', 'api-url', 'files-url', 'previous-
   'ad', 'mode', 'versions', 'language', 'selling-points', 'recipient', 'end-card-line1', 'end-card-line2', 'hook-style', 'keep-from', 'keep-to',
   'reference', 'product', 'character', 'resolution', 'locale', 'after', 'section', 'run', 'seconds', 'keyframes', 'quality', 'aspect-ratio', 'creator-images', 'step', 'purpose', 'target-file', 'attempt'].map(k => [k, { type: 'string' }]));
 OPTIONS.photo = { type: 'string', multiple: true };
+OPTIONS['hook-style'] = { type: 'string', multiple: true };
 for (const k of ['json', 'token-stdin', 'no-browser', 'replace-modified', 'confirm', 'skip-estimate', 'wait', 'all', 'resume', 'help', 'version']) OPTIONS[k] = { type: 'boolean' };
 
 function number(value, name, min, max, integer = false) {

@@ -154,13 +154,15 @@ test('CLI hook options keep original voice by default and forward exact quote in
   for(const style of styles) for(const resolution of ['480p','720p','1080p']) {
     seed=(Math.imul(seed,1664525)+1013904223)>>>0;
     const from=seed%50/10;
-    await quote({'hook-style':style, resolution,'keep-from':String(from),'keep-to':'6.25',prompt:' '+prompt+' ',language:'id'});
+    await quote({'hook-style':[style], resolution,'keep-from':String(from),'keep-to':'6.25',prompt:' '+prompt+' ',language:'id'});
     const body=seen.at(-1);
-    assert.equal(body.hook_style,style); assert.equal(body.resolution,resolution);
+    assert.deepEqual(body.hook_style,[style]); assert.equal(body.resolution,resolution);
     assert.deepEqual(body.keep,{from,to:6.25}); assert.equal(body.prompt,prompt); assert.equal(body.language,'id');
   }
+  await quote({versions:'3','hook-style':['talking-hook','gift-handoff']});
+  assert.deepEqual(seen.at(-1).hook_style,['talking-hook','gift-handoff']);
   const before=seen.length;
-  for(const invalid of [{'hook-style':'unknown'}, {language:'auto'}, {prompt:prompt+'x'}, {resolution:'360p'},
+  for(const invalid of [{'hook-style':['unknown']},{'hook-style':['talking-hook','gift-handoff']},{versions:'3','hook-style':['talking-hook','talking-hook']}, {language:'auto'}, {prompt:prompt+'x'}, {resolution:'360p'},
     {'keep-from':'0'}, {'keep-to':'7'}, {'keep-from':' ','keep-to':'3'}, {'keep-from':'-1','keep-to':'3'},
     {'keep-from':'7','keep-to':'7'}, {'keep-from':'nan','keep-to':'8'}, {'keep-from':'0','keep-to':'Infinity'}])
     await assert.rejects(quote(invalid),{code:'invalid_option'});

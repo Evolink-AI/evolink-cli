@@ -52,7 +52,7 @@ const COMMANDS = {
   'ad-refresh quote': ['--ad VIDEO --photo PHOTO --mode MODE [options]', 'One estimate covers every version. Estimate the AI steps for your ad and product photos. Nothing is charged yet.', {
     ad: string('Your own MP4 or MOV, 6–30 seconds, up to 100 MB, local file or uploaded EvoLink URL'), photo: string('Repeat for 1–3 product photos, up to 30 MB each. Each side must be 300–6000 pixels, with at least 90,000 pixels in total and a width-to-height ratio of 0.4–2.5.'),
     mode: choice(['hook_only', 'hook_and_end_card']), versions: integer(1, 3, 1), language: { ...choice(['en','zh','es','id','ms','th','ar','pt','vi','ja','ko']), description:'Language for a spoken line. Default: the language of your ad, or English.' },
-    'hook-style': { ...choice(hookStyles), description:'Hook style for every version. Leave it out and we pick the best fit for each version.' },
+    'hook-style': { ...choice(hookStyles), repeatable:true, description:'Repeat for up to one different hook style per version, in version order. Leave it out and we pick a different style for each version.' },
     prompt: string('Your own words about the new opening, up to 2,000 characters. Product claims, prices and offers are used only as written.'),
     'keep-from': string('First second to keep, inclusive. Use with --keep-to.'),
     'keep-to': string('End of the kept footage in seconds, exclusive. Use with --keep-from.'),

@@ -20,7 +20,7 @@ export async function adRefresh(action, id, options, context) {
     const mode = options.mode;
     const versions = Number(options.versions ?? 1);
     const {language, resolution} = options;
-    const style = options['hook-style'];
+    const styles = options['hook-style'];
     const prompt = options.prompt?.trim();
     const from = options['keep-from'], to = options['keep-to'];
     let keep;
@@ -31,7 +31,9 @@ export async function adRefresh(action, id, options, context) {
       requireThat(Number.isFinite(keep.from) && Number.isFinite(keep.to) && keep.from >= 0 && keep.from < keep.to, 'invalid_option',
         'Choose a nonnegative start and a later end in seconds.');
     }
-    requireThat(style === undefined || hookStyles.includes(style), 'invalid_option', 'Choose a supported hook style.');
+    requireThat(styles === undefined || (Array.isArray(styles) && styles.length <= versions &&
+      new Set(styles).size === styles.length && styles.every(style => hookStyles.includes(style))), 'invalid_option',
+      'Choose up to one different hook style per version, in version order.');
     requireThat(resolution === undefined || ['480p','720p','1080p'].includes(resolution), 'invalid_option', 'Choose 480p, 720p or 1080p.');
     requireThat(!prompt || [...prompt].length <= 2000, 'invalid_option', 'Keep the prompt within 2,000 characters.');
     requireThat(['hook_only', 'hook_and_end_card'].includes(mode), 'invalid_mode', 'Choose hook_only or hook_and_end_card.');
@@ -48,7 +50,7 @@ export async function adRefresh(action, id, options, context) {
     const urls = [];
     for (const asset of assets) urls.push(asset.url ?? (await upload(asset.file, { ...context, maxMiB: 100 })).file_url);
     const q = await call('quote', { mode, versions, reference_url: urls[0], product_urls: urls.slice(1),
-      ...(language && {language}), ...(style && {hook_style:style}), ...(prompt !== undefined && {prompt}),
+      ...(language && {language}), ...(styles && {hook_style:styles}), ...(prompt !== undefined && {prompt}),
       ...(keep && {keep}), ...(resolution && {resolution}),
       ...(first && { end_card: { line1: first, ...(second && {line2: second}) } }),
       ...(options['selling-points'] && {selling_points: options['selling-points']}), ...(options.recipient && {recipient: options.recipient}) });

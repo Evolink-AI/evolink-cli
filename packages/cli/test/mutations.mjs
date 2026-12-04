@@ -234,7 +234,7 @@ const mutants = [
   ['workflow-unmarked-result', 'src/workflow.mjs', 'if (data.ok !== true) throw unreadable(name);', ''],
   ['workflow-run-forwarded', 'src/workflow.mjs', "...(section !== undefined ? { section } : {}), ...(run !== undefined ? { run_id: run } : {}) });", "...(section !== undefined ? { section } : {}) });"],
   ['workflow-commands-shown', 'src/workflow.mjs', '...lines, \'\', result.text', 'result.text'],
-  ['ad-refresh-hook-style', 'src/ad-refresh.mjs', '{hook_style:style}', "{hook_style:'talking-hook'}"],
+  ['ad-refresh-hook-style', 'src/ad-refresh.mjs', '{hook_style:styles}', '{hook_style:[...styles].reverse()}'],
   ['ad-refresh-prompt-length', 'src/ad-refresh.mjs', '[...prompt].length <= 2000', 'prompt.length <= 2000'],
   ['ad-refresh-keep-order', 'src/ad-refresh.mjs', 'keep.from < keep.to', 'keep.from <= keep.to'],
   ['ad-refresh-success-hook', 'src/ad-refresh.mjs', 'video_url:v.hook_video_url', 'video_url:v.video_url'],
