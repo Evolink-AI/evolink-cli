@@ -42,8 +42,11 @@ export async function adRefresh(action, id, options, context) {
     const photos = options.photo ?? [];
     requireThat(photos.length >= 1 && photos.length <= 3, 'invalid_material', 'Supply 1–3 product photos with --photo.');
     const first = options['end-card-line1'], second = options['end-card-line2'];
-    requireThat(mode === 'hook_only' ? first === undefined && second === undefined : validLine(first) && (second === undefined || validLine(second)),
-      'invalid_end_card', 'For a new end card, supply its first line and an optional second line. Use up to 160 characters per line without emoji.');
+    // End card text is optional. Without it, the service makes the end card from the ad.
+    requireThat(mode === 'hook_and_end_card' || (first === undefined && second === undefined),
+      'invalid_end_card', 'End card text needs --mode hook_and_end_card.');
+    requireThat(first === undefined ? second === undefined : validLine(first) && (second === undefined || validLine(second)),
+      'invalid_end_card', 'Use --end-card-line2 only with --end-card-line1. Each line can have up to 160 characters, without emoji.');
     requireThat((options['selling-points']?.length ?? 0) <= 1200 && (options.recipient?.length ?? 0) <= 240,
       'invalid_option', 'Keep selling points within 1,200 characters and the gift recipient within 240.');
     const assets = await Promise.all([checkAsset(options.ad, true), ...photos.map(p => checkAsset(p, false))]);

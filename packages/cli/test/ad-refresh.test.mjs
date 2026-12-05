@@ -65,6 +65,24 @@ test('CLI Ad Refresh quotes the whole batch and reuses confirmation across retri
     await assert.rejects(run('quote',null,{...options,...invalid}));
   for(const action of ['quote','generate','resume','status','result'])assert(commandHelp(['ad-refresh',action]));
 });
+test('CLI Ad Refresh end card text is optional: none sends no end_card, line 2 needs line 1, and text needs hook_and_end_card',async t=>{
+  const home=await mkdtemp(join(tmpdir(),'refresh-card-'));t.after(()=>rm(home,{recursive:true,force:true}));
+  const state=new State(home), server=new URL('http://127.0.0.1:12345/mcp');const calls=[];
+  const workflows={call:async(name,args)=>{calls.push({name,args});return {quote_id:q,estimate_uc:164075,versions:args.versions,summary:'One estimate.'};}};
+  const quote=async options=>{const positionals=['ad-refresh','quote'];validateCommand(positionals,options);return dispatch(positionals,options,{server,state,workflows,ask:()=>false});};
+  const base={ad,photo:[photo],mode:'hook_and_end_card'};
+  await quote(base);
+  assert.equal(calls.length,1);assert.equal(calls[0].args.mode,'hook_and_end_card');assert(!Object.hasOwn(calls[0].args,'end_card'));
+  await quote({...base,'end-card-line1':'Order by Dec 18','end-card-line2':'Arrives before Christmas'});
+  assert.deepEqual(calls[1].args.end_card,{line1:'Order by Dec 18',line2:'Arrives before Christmas'});
+  for(const invalid of [{'end-card-line2':'Arrives before Christmas'},{'end-card-line1':''},{'end-card-line1':'x'.repeat(161)},{'end-card-line1':'Sale 🎄'},
+    {mode:'hook_only','end-card-line1':'Order by Dec 18'},{mode:'hook_only','end-card-line2':'Arrives before Christmas'}])
+    await assert.rejects(quote({...base,...invalid}),{code:'invalid_end_card'});
+  assert.equal(calls.length,2);
+  await quote({...base,mode:'hook_only'});assert(!Object.hasOwn(calls[2].args,'end_card'));
+  const help=JSON.stringify(commandHelp(['ad-refresh','quote']));
+  assert.match(help,/Leave it out and we make the end card from your ad/);assert.doesNotMatch(help,/Required for a new end card/);
+});
 
 test('Ad Refresh result downloads the selected version once into a new MP4',async t=>{
   const {createServer}=await import('node:http');

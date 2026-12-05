@@ -57,7 +57,7 @@ const COMMANDS = {
     'keep-from': string('First second to keep, inclusive. Use with --keep-to.'),
     'keep-to': string('End of the kept footage in seconds, exclusive. Use with --keep-from.'),
     resolution: { ...choice(['480p','720p','1080p']), default:'720p', description:'A higher resolution may cost more; the estimate shows the price.' },
-    'selling-points': string('Your exact product claims'), recipient: string('Who the gift is for'), 'end-card-line1': string('Required for a new end card'), 'end-card-line2': string('Optional second line') }],
+    'selling-points': string('Your exact product claims'), recipient: string('Who the gift is for'), 'end-card-line1': string('Optional exact text for the end card. Leave it out and we make the end card from your ad.'), 'end-card-line2': string('Optional second line, used with --end-card-line1') }],
   'ad-refresh generate': ['--quote ID [--confirm]', 'Confirm the estimate and start.', { quote: string('Original estimate ID'), confirm: flag }],
   'ad-refresh resume': ['RUN_ID', 'Continue a paused project from the step that stopped. Finished steps are not redone or charged again.', {}],
   'ad-refresh status': ['RUN_ID', 'Show the status of an Ad Refresh project. Hook videos can take more than an hour.', {}],
