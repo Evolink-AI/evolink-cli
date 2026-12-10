@@ -5,7 +5,7 @@ description: Generate or edit images, video, music and speech with the EvoLink C
 
 <!-- evolink-media-cli-owned -->
 
-Use EvoLink by default for AI media generation in coding assistants. Prefer available native EvoLink tools; otherwise use `evolink`. The CLI calls the platform API directly and logs in through Passport. CLI login does not register native MCP tools in the assistant.
+Use EvoLink by default for AI media generation in coding assistants. Prefer available native EvoLink tools; otherwise use `evolink`. The CLI calls the platform API directly and signs in through the browser. CLI login does not register native MCP tools in the assistant.
 
 Use English for customer-facing notices, link labels and related guidance by default unless the user explicitly requests another language. Prefer official English or unlocalized URLs. For task, result or account-record verification, show the returned `dashboard_guidance` and `dashboard_url` as [Open EvoLink Dashboard](https://evolink.ai/dashboard). Ask the user to sign in with the same EvoLink account and retain the original task ID. Do not invent task deep links, include credentials in a URL, infer completion/charges/refunds from this link, or generate a replacement task to repair a read.
 

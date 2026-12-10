@@ -4,7 +4,7 @@ Generate images, video, music and speech directly through the EvoLink platform A
 
 The package calls the EvoLink platform API directly using the assistant's terminal. Requires Node.js 22+.
 
-The pricing-rules estimation changes described below are an unreleased candidate.
+Use `evolink estimate` to get a quote for the model and inputs you plan to submit.
 
 Search defaults to off for Gemini 3 Pro Image, Gemini 3.1 Flash Image, Nano Banana 2.1 and 3, and Seedance 2.0, 2.0 Fast, 2.5 and 2.5 Flash text-to-video. Keep web and image search off unless
 the user explicitly requests or approves it. If the agent thinks search is needed,
