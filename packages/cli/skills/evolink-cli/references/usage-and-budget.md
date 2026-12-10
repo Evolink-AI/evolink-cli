@@ -28,12 +28,9 @@ usage with `--pricing-parameters JSON`; never invent unknown token counts or med
 lengths. GPT Image token models, Gemini Omni Flash video models (`gemini-omni-flash-*`, `gemini-omni-1.1-flash-*`, `gemini-omni-1.2-flash-*`) and `qwen-audio-3.1-tts-flash` need no
 token counts: their reference price comes from the input, and a `--max-cost-usd` budget must cover 1.5 times it.
 For a Gemini Omni video, give an input or reference video's length with `--media-seconds` (for several reference videos, the longest one's). EvoLink reads that video's resolution at submission, so the reference counts it at 4k, and the estimate also gives the price at each input resolution. Partial subtotals cannot check a budget. If rules are unavailable or change,
-pause and preserve the budget. Actual usage can change the final charge; final
-settlement caps require gateway/Worker support.
+pause and preserve the budget. Actual usage can change the final charge. The budget is not enforced at final settlement (`final_budget_enforced: false`).
 
-Search defaults to off for the seven reviewed media routes: Seedream 5.0 Lite,
-Gemini 3 Pro Image, Gemini 3.1 Flash Image, Nano Banana 2.1, and Seedance
-2.0/2.0 Fast/2.5 text-to-video. Keep model web and image search off unless the user
+Search defaults to off for Gemini 3 Pro Image, Gemini 3.1 Flash Image, Nano Banana 2.1 and 3, and Seedance 2.0, 2.0 Fast, 2.5 and 2.5 Flash text-to-video. Keep model web and image search off unless the user
 explicitly requests or approves enabling it. Never enable it on your own or copy
 an enabled example without that consent. If you think search is needed, first
 explain its extra per-search rates and unknown total, end the reply, and wait for
