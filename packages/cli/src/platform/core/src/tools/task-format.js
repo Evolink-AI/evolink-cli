@@ -4,6 +4,7 @@ import { queryTask } from '../services/api-client.js';
 import { MIN_READ_MS, TaskQueryTimeoutError, remainingMs } from '../services/http-policy.js';
 import { publicIdentifier } from '../services/public-error.js';
 import { publicTaskError } from '../services/error-handler.js';
+import { LYRIC_SEGMENTS_MAX } from '../services/task-response.js';
 import { taskBilling } from './task-billing.js';
 import { DASHBOARD_CHECK_GUIDANCE, dashboardCheck, money, sleep, usdOf } from './shared.js';
 /** Result links from the gateway stay downloadable for this long (results are kept 7 days; uploaded files are valid for 72 hours). */
@@ -42,6 +43,9 @@ const MEDIA_EXTENSIONS = {
     flac: { kind: 'audio', mimeType: 'audio/flac' },
     ogg: { kind: 'audio', mimeType: 'audio/ogg' },
     aac: { kind: 'audio', mimeType: 'audio/aac' },
+    srt: { kind: 'file', mimeType: 'application/x-subrip' },
+    vtt: { kind: 'file', mimeType: 'text/vtt' },
+    jsonl: { kind: 'file', mimeType: 'application/jsonl' },
 };
 /** Infer metadata from the path only: a signed query or fragment is not a file extension. */
 function mediaOfUrl(url) {
@@ -88,10 +92,107 @@ export function resultLinks(task) {
             add(item.audio_url, 'audio');
         }
     }
+    for (const link of apiTaskLinks(task)) {
+        if (seen.has(link.url))
+            continue;
+        seen.add(link.url);
+        links.push(link);
+    }
     return links;
 }
-/** Return reusable public result fields without forwarding provider metadata or account details. */
-export function taskOutputs(task) {
+/** Fields whose link is media of a known kind when its path gives no extension. */
+const LINK_FIELD_KINDS = {
+    video_url: 'video', image_url: 'image', audio_url: 'audio', stream_audio_url: 'audio',
+};
+const LINK_KEY = /^[A-Za-z0-9_]{1,64}$/;
+const LINK_FORMAT = /^[A-Za-z0-9._-]{1,16}$/;
+/** A link as get_task passes it on: http(s), without credentials in it. */
+function isResultLink(value) {
+    if (value.length > 16384 || !/^https?:\/\//i.test(value))
+        return false;
+    try {
+        const parsed = new URL(value);
+        return !parsed.username && !parsed.password;
+    }
+    catch {
+        return false;
+    }
+}
+/**
+ * Every link in api_task.result_data beyond the usual media fields, in order: whatever links a model returns (subtitles,
+ * extra tracks, a stream) are delivered like the others. The label names the field and the format given beside it.
+ */
+function apiTaskLinks(task) {
+    const found = [];
+    const visit = (value, path, names, parent, depth) => {
+        if (depth > 16 || found.length >= 100)
+            return;
+        if (typeof value === 'string') {
+            if (!isResultLink(value))
+                return;
+            const key = names[names.length - 1] ?? '';
+            const name = [...names].reverse().find(part => part !== 'url' && part !== '?') ?? 'result';
+            const format = typeof parent?.format === 'string' && LINK_FORMAT.test(parent.format) ? parent.format.toUpperCase() : undefined;
+            found.push({ url: value, kind: mediaOfUrl(value)?.kind ?? LINK_FIELD_KINDS[key] ?? 'file', field: path,
+                label: format ? `${name} (${format})` : name });
+            return;
+        }
+        if (Array.isArray(value)) {
+            value.forEach((item, index) => visit(item, `${path}[${index}]`, names, undefined, depth + 1));
+        }
+        else if (value && typeof value === 'object') {
+            for (const [key, child] of Object.entries(value)) {
+                const name = LINK_KEY.test(key) ? key : '?';
+                visit(child, `${path}.${name}`, [...names, name], value, depth + 1);
+            }
+        }
+    };
+    visit(task.api_task?.result_data, 'result_data', ['result_data'], undefined, 0);
+    return found;
+}
+/** How a link is named to the user: its kind and number, and for a link beyond the usual media fields, its label. */
+function linkName(link, index) {
+    return `original ${link.kind} ${index + 1}${link.label ? `: ${link.label}` : ''}`;
+}
+/** A timestamped-lyrics result as parseTaskReceipt keeps it (an object with a words list), or undefined for any other result. */
+export function timestampedLyricsOf(task) {
+    const data = task.result_data;
+    return data && !Array.isArray(data) && Array.isArray(data.words) ? data : undefined;
+}
+/** Its documented fields only; without `segments` (a page of tasks) just how many there are, so the page stays small. */
+function lyricsOutput(lyrics, segments) {
+    const words = lyrics.words ?? [], total = lyrics.words_total ?? words.length;
+    return {
+        ...(lyrics.source_task_id ? { source_task_id: lyrics.source_task_id } : {}),
+        ...(lyrics.result_id ? { result_id: lyrics.result_id } : {}),
+        ...(lyrics.alignment_error_rate !== undefined ? { alignment_error_rate: lyrics.alignment_error_rate } : {}),
+        words_total: total,
+        ...(total > LYRIC_SEGMENTS_MAX ? { words_truncated: true } : {}),
+        ...(segments ? { words: words.map(({ text, start, end, aligned }) => ({ text, start, end, aligned })) } : {}),
+    };
+}
+/** The segments as text as well: some clients give the assistant only the text of a result. */
+function lyricLines(lyrics) {
+    const words = lyrics.words ?? [], total = lyrics.words_total ?? words.length, kept = Math.min(total, LYRIC_SEGMENTS_MAX);
+    const rate = typeof lyrics.alignment_error_rate === 'number' ? `alignment error rate ${lyrics.alignment_error_rate}` : 'no alignment error rate given';
+    const lines = [`Timestamped lyrics${lyrics.result_id ? ` of song ${lyrics.result_id}` : ''}${lyrics.source_task_id ? ` from task ${lyrics.source_task_id}` : ''}: ${total} segment${total === 1 ? '' : 's'}, ${rate}.`];
+    if (total > LYRIC_SEGMENTS_MAX)
+        lines.push(`Only the first ${LYRIC_SEGMENTS_MAX} of the ${total} segments are shown here; the other ${total - LYRIC_SEGMENTS_MAX} are left out.`);
+    if (words.length < kept)
+        lines.push(`${kept - words.length} segment${kept - words.length === 1 ? '' : 's'} could not be read and ${kept - words.length === 1 ? 'is' : 'are'} left out.`);
+    if (words.length) {
+        lines.push('Segments in the returned order: [start, end] in seconds from the start of the song, aligned or not aligned, then the text. Aligned means the times were checked against the audio, not that the word was sung; the times of a segment that is not aligned are not reliable.', ...words.map(word => `- [${word.start}, ${word.end}] ${word.aligned ? 'aligned' : 'not aligned'} ${JSON.stringify(word.text)}`));
+    }
+    return lines;
+}
+/**
+ * Return reusable public result fields without forwarding provider metadata or account details. A timestamped-lyrics
+ * result gives its segments too, unless `lyricSegments` is false.
+ */
+export function taskOutputs(task, options = {}) {
+    const lyrics = timestampedLyricsOf(task);
+    if (lyrics)
+        return [lyricsOutput(lyrics, options.lyricSegments !== false)];
     const items = Array.isArray(task.result_data) ? task.result_data : task.result_data ? [task.result_data] : [];
     const identifiers = new Set(['voice', 'voice_id', 'persona_id', 'result_id', 'id']);
     const textFields = new Set(['title', 'tags']);
@@ -123,7 +224,7 @@ export function resultResources(taskId, links) {
         return {
             type: 'resource_link',
             uri: link.url,
-            name: `View/download original ${link.kind} ${index + 1} (${taskId})`,
+            name: `View/download ${linkName(link, index)} (${taskId})`,
             description: `Original EvoLink generated ${link.kind}. View or download; result links expire after ${RESULT_LINK_DAYS} days. Inline preview depends on the client.`,
             ...(media ? { mimeType: media.mimeType } : {}),
         };
@@ -138,7 +239,7 @@ export function resultDeliveryMarkdown(taskId, links) {
         `EvoLink task ${taskId} completed.`,
         ...links.map((link, index) => {
             const destination = link.url.replace(/[\u0000-\u0020<>\\]/g, char => encodeURIComponent(char));
-            return `[View/download original ${link.kind} ${index + 1}](<${destination}>)`;
+            return `[View/download ${linkName(link, index)}](<${destination}>)`;
         }),
         `Result links expire after ${RESULT_LINK_DAYS} days; save them promptly.`,
     ].join('\n\n');
@@ -169,23 +270,29 @@ export function describeTask(task, statusCheck = 'verified') {
     }
     if (!status)
         lines.push('The task was accepted, but its latest status could not be verified. This does not mean the generation failed, was free, or was refunded. Query the original task ID; do not submit another generation.');
+    const lyrics = timestampedLyricsOf(task);
     const outputs = taskOutputs(task);
     const reusableResource = outputs.some(output => ['voice', 'voice_id', 'persona_id', 'result_id', 'id'].some(key => typeof output[key] === 'string'));
+    // Timestamped lyrics are the result itself: no media links are expected, so there is nothing to look for in the dashboard.
     if (!status || status === 'failed' || status === 'cancelled' || task.response_warnings?.length
-        || status === 'completed' && links.length === 0 && !reusableResource) {
+        || status === 'completed' && links.length === 0 && !reusableResource && !lyrics) {
         Object.assign(structured, dashboardCheck());
         lines.push(DASHBOARD_CHECK_GUIDANCE);
     }
     if (outputs.length) {
         structured.outputs = outputs;
-        lines.push(`Public output metadata: ${JSON.stringify(outputs)}`);
+        lines.push(...(lyrics ? lyricLines(lyrics) : [`Public output metadata: ${JSON.stringify(outputs)}`]));
     }
     if (links.length > 0) {
         lines.push(`Results (download links expire after ${RESULT_LINK_DAYS} days; save them now):`);
         for (const link of links)
-            lines.push(`- ${link.kind}: ${link.url}`);
+            lines.push(`- ${link.kind}${link.label ? `, ${link.label}` : ''}: ${link.url}`);
         structured.results = links;
         structured.links_expire_after_hours = RESULT_LINK_HOURS;
+    }
+    if (task.api_task) {
+        structured.api_task = task.api_task;
+        lines.push(`All task fields from the EvoLink API (GET /v1/tasks/${task.id}): ${JSON.stringify(task.api_task)}`);
     }
     const used = task.usage?.credits_used ?? task.usage?.cost?.credits;
     if (status === 'completed' && typeof used === 'number') {
@@ -250,9 +357,11 @@ export function describeTask(task, statusCheck = 'verified') {
         }
         lines.push(links.length > 0
             ? `Next step: ${RESULT_DELIVERY_INSTRUCTIONS}`
-            : reusableResource
-                ? 'Next step: the task completed with reusable resource identifiers in outputs. Deliver these identifiers to the user; no download links were returned. Do not generate again automatically.'
-                : 'Next step: the task completed but returned no result links. Tell the user; use get_task or list_tasks to recover them. Do not generate again automatically.');
+            : lyrics
+                ? 'Next step: the task completed with the timestamped lyrics above; give them to the user. This result has no download links. Do not generate again automatically.'
+                : reusableResource
+                    ? 'Next step: the task completed with reusable resource identifiers in outputs. Deliver these identifiers to the user; no download links were returned. Do not generate again automatically.'
+                    : 'Next step: the task completed but returned no result links. Tell the user; use get_task or list_tasks to recover them. Do not generate again automatically.');
     }
     else {
         const eta = task.task_info?.estimated_time;

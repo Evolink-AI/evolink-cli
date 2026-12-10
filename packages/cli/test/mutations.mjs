@@ -19,6 +19,12 @@ const mutants = [
   ['seedance-unknown-search', 'src/platform/core/src/services/pricing-rules-estimate.js', 'missing.add(search.parameter)', 'missing.delete(search.parameter)'],
   ['seedance-edit-duration', 'src/platform/core/src/services/pricing-quote-client.js', "const expectedEditDuration = name === 'duration_seconds' && isSeedanceEdit(entry);", 'const expectedEditDuration = false;'],
   ['error-refusal-evidence', 'src/media.mjs', "&& ['not_submitted', 'rejected'].includes(e.details?.submission_state)", "&& true"],
+  // What the API returned is passed on as returned, also in error details (2026-12-10).
+  ['error-passthrough-keys', 'src/errors.mjs', 'if (PASSED_ON_KEYS.has(key)) return passedOn(value);', ''],
+  ['error-passthrough-text', 'src/errors.mjs', "if (key === 'text') return safeText(value);", ''],
+  ['error-passthrough-lines', 'src/errors.mjs', 'PASSED_ON_LINE.test(line) ? line : safeMessage(line)', 'safeMessage(line)'],
+  ['error-passthrough-api-text', 'src/api.mjs', '{ ...data, text: safeText(text) }', '{ ...data, text: safeMessage(text) }'],
+  ['task-response-api-task', 'src/platform/core/src/services/task-response.js', 'task.api_task = copy;', 'void 0;'],
 
   ['rest-capability', 'src/api.mjs', 'if (requireCapability)', 'if (false)'],
   ['rest-strict-input', 'src/platform/core/src/platform-client.js', 'z.object(definition.inputSchema).strict()', 'z.object(definition.inputSchema)'],
@@ -341,6 +347,7 @@ for (const [name, file, before, after] of selected) {
       : ['rest-capability', 'rest-strict-input', 'rest-origin', 'file-credential-isolation', 'shared-estimate-fresh', 'shared-submit-fresh', 'quote-api-origin', 'oauth-metadata-origin', 'oauth-token-scope', 'oauth-new-grant-refresh', 'utm-cli-campaign'].includes(name) ? ['api.test.mjs']
       : name.startsWith('delivery-') || ['page-forwarding', 'capability-before-call'].includes(name) ? ['capabilities.test.mjs']
       : name === 'error-refusal-evidence' ? ['media.test.mjs']
+      : name.startsWith('error-passthrough-') ? ['error-projection.test.mjs', 'task-response.test.mjs']
       : name.startsWith('failed-') ? ['failed-task.test.mjs']
       : name === 'callback-state' ? ['auth.test.mjs']
       : name.startsWith('status-') || name === 'task-specific-help' ? ['task-help.test.mjs']

@@ -2,7 +2,7 @@
 // Generated from Evolink-AI/evolink-mcp; adapted for direct REST operations. See platform/LICENSE and platform/NOTICE.
 import { z } from 'zod';
 import { modelParamsMeta } from '../data/model-params.js';
-import { pricedFromRule, resolveModel, suggestModels } from '../services/model-catalog.js';
+import { aliasResolution, pricedFromRule, resolveModel, suggestModels } from '../services/model-catalog.js';
 import { billedByMediaLength, formatPrice } from '../services/pricing-client.js';
 import { getPricingRules } from '../services/pricing-rules-client.js';
 import { accountRulesAccess, billingUsageHelp, tokenReferenceHelp } from '../services/pricing-rules-estimate.js';
@@ -13,6 +13,7 @@ import { modelTitle } from './search-models.js';
 import { referenceInputs } from '../services/model-capabilities.js';
 import { seedanceInputRules } from '../services/seedance-input.js';
 import { conditionText, shapeText } from '../services/param-validator.js';
+import { catalogIdOf, findRule } from '../services/public-model-ids.js';
 function value(v) {
     return JSON.stringify(v);
 }
@@ -46,7 +47,7 @@ export function describeParam(name, spec, indent = '') {
  * the platform for nothing more; without it, estimate_cost still reports missing usage itself.
  */
 function billingUsage(entry, catalog, own) {
-    const rule = own ?? catalog.rules?.find(model => model.model_id === entry.id.toLowerCase());
+    const rule = own ?? (catalog.rules ? findRule(catalog.rules, entry) : undefined);
     const ruleScope = own ? 'account' : catalog.pricingScope ?? 'public_default';
     return rule?.policy_source === 'published' && rule.pricing_status === 'available'
         ? { usage: billingUsageHelp(rule, entry, ruleScope), reference: tokenReferenceHelp(rule, entry, ruleScope) } : { usage: [] };
@@ -60,7 +61,8 @@ async function accountPrices(config, entry) {
     if (!account)
         return undefined;
     try {
-        const { body } = await getPricingRules({ model: entry.id.toLowerCase(), view: 'full' }, { reuseUntilFresh: true, account });
+        // Rules are read by the catalog model_id, as every estimate reads them.
+        const { body } = await getPricingRules({ model: catalogIdOf(entry).toLowerCase(), view: 'full' }, { reuseUntilFresh: true, account });
         return 'model' in body ? { priced: pricedFromRule(entry, body.model), rule: body.model } : undefined;
     }
     catch {
@@ -96,9 +98,11 @@ export function registerGetModel(server, config) {
             const priced = own?.priced ?? entry.priced;
             const modelRules = seedanceInputRules(entry);
             const title = modelTitle(entry);
-            const lines = [`${entry.id} (${entry.kind})${title ? ` — ${title}` : ''}`, `Generate with: generate_${entry.kind}`];
+            const alias = aliasResolution(model, entry);
+            const lines = [...(alias ? [alias.line] : []), `${entry.id} (${entry.kind})${title ? ` — ${title}` : ''}`, `Generate with: generate_${entry.kind}`];
             const structured = {
                 model: entry.id,
+                ...(alias ? { requested_model: alias.requested_model } : {}),
                 type: entry.kind,
                 tool: `generate_${entry.kind}`,
             };

@@ -41,6 +41,30 @@ export function withModelConstraints(model) {
         if (properties)
             properties.duration = { type: 'integer', anyOf: model.params.duration.anyOf, description: model.params.duration.description, default: model.params.duration.default };
     }
+    // fb5616c5, nanobanana-3-image-generate.json: dependentSchemas.mask_url.
+    // The mask takes one of the 14 input slots. The first reference is the image to edit.
+    if (model.model === 'gemini-nano-banana-3') {
+        model.conditions = [...(model.conditions ?? []), { if: { required: ['mask_url'] },
+                then: { required: ['image_urls'], properties: { image_urls: { type: 'array', minItems: 1, maxItems: 13 } } } }];
+    }
+    // The four standard Kling 4.0 OpenAPI pages at fb5616c5 document these two fields.
+    // Other inputs still follow the version recorded in the model's original snapshot.
+    if (/^kling-v4-(text-to-video|image-to-video|reference-to-video|video-edit)$/.test(model.model)) {
+        const quality = { ...model.params.quality, enum: ['720p', '1080p', '4k'],
+            description: 'Output resolution. Choose 720p, 1080p or 4k.' };
+        const dynamicRange = { type: 'string', enum: ['sdr', 'hdr'], default: 'sdr',
+            description: 'Output dynamic range. HDR requires 1080p or 4k. The default resolution is 720p.' };
+        const hdr = { if: { required: ['dynamic_range'], properties: { dynamic_range: { enum: ['hdr'] } } },
+            then: { required: ['quality'], properties: { quality: { enum: ['1080p', '4k'] } } } };
+        model.params.quality = quality;
+        model.params.dynamic_range = dynamicRange;
+        model.conditions = [...(model.conditions ?? []), hdr];
+        const schema = model.inputSchema?.schema;
+        if (schema?.properties) {
+            Object.assign(schema.properties, { quality, dynamic_range: dynamicRange });
+            schema.allOf = [...(Array.isArray(schema.allOf) ? schema.allOf : []), hdr];
+        }
+    }
     // mintlify-docs kling-v4-video-edit.json and kling-v4-flash-video-edit.json: duration is 3-30 (Flash 3-20) seconds
     // or "auto" (as long as the input video); the generated index keeps the range but leaves any string open.
     const klingEditMaximum = { 'kling-v4-video-edit': 30, 'kling-v4-flash-video-edit': 20 }[model.model];

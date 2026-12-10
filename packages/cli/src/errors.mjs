@@ -38,6 +38,20 @@ export function safeMessage(message) {
   return publicText(String(message));
 }
 
+// What the EvoLink API returned is passed on exactly as it was returned: customers get through the CLI what the public
+// API gives them (2026-12-10). These fields, and the lines of a tool's text that carry them, are never cleaned or cut.
+const PASSED_ON_KEYS = new Set(['api_error', 'api_task']);
+const PASSED_ON_LINE = /^\s*(All task fields|All fields|Error response) from the EvoLink API/;
+
+function passedOn(value) {
+  try { return JSON.parse(JSON.stringify(value)); } catch { return undefined; }
+}
+
+/** A tool's text: its own lines cleaned like any message, the lines that carry the API's response left as they are. */
+export function safeText(text) {
+  return String(text).split('\n').map(line => (PASSED_ON_LINE.test(line) ? line : safeMessage(line))).join('\n');
+}
+
 export function errorView(error) {
   error = fileError(error);
   if (!(error instanceof CliError)) {
@@ -47,8 +61,10 @@ export function errorView(error) {
 }
 
 function safeDetails(value, depth = 0, seen = new WeakSet(), key = '') {
+  if (PASSED_ON_KEYS.has(key)) return passedOn(value);
   if (depth > 8) return '[truncated]';
   if (typeof value === 'string') {
+    if (key === 'text') return safeText(value);
     if (['client_request_id', 'task_id', 'quote_id', 'request_id'].includes(key)) return publicIdentifier(value);
     // Preserve original media links in a failed task with partial results; they are delivery data.
     if (['url', 'uri', 'image_url', 'video_url', 'audio_url'].includes(key)) {

@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { submitTask } from '../services/api-client.js';
 import { BATCH_REQUEST_ID_MAX, BATCH_SUBMIT_CONCURRENCY, MAX_BATCH_ITEMS, batchTotal, checkBatchApproval, keptRefusal, keyConflict, refusedBeforeRunning, submitBatch } from '../services/batch-generation.js';
-import { resolveModel, suggestModels } from '../services/model-catalog.js';
+import { aliasResolution, resolveModel, suggestModels } from '../services/model-catalog.js';
 import { formatIssues, validateInput } from '../services/param-validator.js';
 import { formatEstimateRange } from '../services/pricing-client.js';
 import { ApprovedAccountQuote, QuoteParameters, QuoteError, quoteErrorAt, quoteErrorFields } from '../services/pricing-quote-client.js';
@@ -14,7 +14,7 @@ import { isQwenTTSModel, qwenTTSInput } from '../services/qwen-tts-tokens.js';
 import { isMiniMaxH3ImageModel } from '../services/minimax-h3-image-tokens.js';
 import { CLIENT_REQUEST_ID_PATTERN, monotonicNow, newRunId, remainingMs } from '../services/http-policy.js';
 import { formatUsd } from '../services/error-handler.js';
-import { DASHBOARD_CHECK_GUIDANCE, MEDIA_SECONDS_DESCRIPTION, MEDIA_SECONDS_MAX, PAID, dashboardCheck, errorResult, failure, money, ok, progressReporter, retryText, usdOf } from './shared.js';
+import { DASHBOARD_CHECK_GUIDANCE, MEDIA_SECONDS_DESCRIPTION, MEDIA_SECONDS_MAX, PAID, apiErrorOf, dashboardCheck, errorResult, failure, money, ok, progressReporter, retryText, usdOf } from './shared.js';
 import { RESULT_DELIVERY_GUIDANCE, TERMINAL_STATUSES, describeTask, waitForTask } from './task-format.js';
 import { PAID_GENERATION_GUIDANCE } from '../tool-guidance.js';
 import { currentRequestCredentials } from '../request-context.js';
@@ -399,7 +399,8 @@ async function generateMedia(config, kind, args, extra, viaWorkflow = false) {
         const header = submitted.idempotency_replayed
             ? `This client_request_id was used before: returning the original task (no new charge).`
             : `Submitted ${entry.id}.`;
-        const lines = [header, ...view.lines];
+        const alias = aliasResolution(args.model, entry);
+        const lines = [...(alias ? [alias.line] : []), header, ...view.lines];
         const reserved = submitted.usage?.credits_reserved;
         if (typeof reserved === 'number' && reserved > 0 && !lines.some(line => line.startsWith('Reserved:')) && task.status !== 'completed') {
             lines.push(`Reserved: ${money(reserved)}`);
@@ -439,6 +440,7 @@ async function generateMedia(config, kind, args, extra, viaWorkflow = false) {
         return ok(lines.join('\n'), {
             ...view.structured,
             submitted: { model: entry.id, input: effectiveInput },
+            ...(alias ? { requested_model: alias.requested_model } : {}),
             ...(prepared.applies ? { effective_input: effectiveInput, defaults_applied: prepared.defaults,
                 usage_assumptions: (estimate?.notes ?? []).filter(note => note.startsWith('Web search is enabled.')) } : {}),
             pricing_scope: rulesEstimate?.approval.price_scope ?? 'public_default',
@@ -491,9 +493,10 @@ function itemReport(submission, cancelled) {
         const reserved = task.usage?.credits_reserved, replayed = task.idempotency_replayed === true;
         const held = typeof reserved === 'number' && reserved > 0 ? reserved : undefined;
         return { index, state: 'accepted', finishable: false, taskId: task.id, reserved: held, replayed,
-            line: `- ${at}: task ${task.id}, ${task.status ?? 'accepted'}${held ? `; reserved ${money(held)}` : ''}${replayed ? ' (submitted earlier with this client_request_id: the original task, no new charge)' : ''}`,
+            line: `- ${at}: task ${task.id}, ${task.status ?? 'accepted'}${held ? `; reserved ${money(held)}` : ''}${replayed ? ' (submitted earlier with this client_request_id: the original task, no new charge)' : ''}${task.api_task ? `\n    All fields from the EvoLink API: ${JSON.stringify(task.api_task)}` : ''}`,
             structured: { ...base, submission_state: 'accepted', task_id: task.id, ...(task.status ? { status: task.status } : {}), replayed,
-                ...(typeof reserved === 'number' ? { reserved_credits: reserved, reserved_usd: usdOf(reserved) } : {}) } };
+                ...(typeof reserved === 'number' ? { reserved_credits: reserved, reserved_usd: usdOf(reserved) } : {}),
+                ...(task.api_task ? { api_task: task.api_task } : {}) } };
     }
     if (!submission.started) {
         return { index, state: 'not_submitted', finishable: true,
@@ -502,15 +505,18 @@ function itemReport(submission, cancelled) {
     }
     const failed = errorResult(submission.error, { paid: true, clientRequestId: submission.requestId, phase: 'submit_started' })
         .structuredContent;
+    const apiError = apiErrorOf(submission.error);
+    const apiErrorLine = apiError ? `\n    Error response from the EvoLink API (HTTP ${apiError.status}): ${JSON.stringify(apiError.body)}` : '';
     const info = failed.error;
     // Nothing ran either way, so nothing was charged; but the same key with this input conflicts every time.
     const refused = refusedBeforeRunning(submission);
     if (refused && keyConflict(submission)) {
         return { index, state: 'rejected', finishable: false, conflict: true, error: info,
-            line: `- ${at}: refused (idempotency_conflict, HTTP 409): ${at} differs from what this client_request_id submitted earlier. Pass exactly the same inputs to finish the batch; a different input is a new task that needs a new estimate, approval and client_request_id. Nothing was charged for it.`,
+            line: `- ${at}: refused (idempotency_conflict, HTTP 409): ${at} differs from what this client_request_id submitted earlier. Pass exactly the same inputs to finish the batch; a different input is a new task that needs a new estimate, approval and client_request_id. Nothing was charged for it.${apiErrorLine}`,
             structured: { ...base, submission_state: 'rejected', charged: 'no', finishable: false,
                 error: { category: 'idempotency_conflict', code: 'idempotency_conflict', status: 409,
-                    message: `${at} differs from what this client_request_id submitted earlier.`, retryable: false } } };
+                    message: `${at} differs from what this client_request_id submitted earlier.`, retryable: false },
+                ...(apiError ? { api_error: apiError } : {}) } };
     }
     const state = refused || failed.submission_state === 'not_submitted' ? 'not_submitted'
         : failed.submission_state === 'rejected' ? 'rejected' : 'outcome_unknown';
@@ -520,11 +526,11 @@ function itemReport(submission, cancelled) {
     const verb = state === 'outcome_unknown' ? 'outcome unknown' : state === 'rejected' ? 'refused' : 'not submitted';
     return { index, state, finishable, error: info,
         line: `- ${at}: ${verb} (${label}): ${info.headline ?? info.message}${state === 'outcome_unknown' ? ' Whether a charge was made is unknown.' : ' Nothing was charged for it.'}${kept
-            ? ' The gateway keeps this refusal for this client_request_id for 24 hours: once it is fixed, submit this input separately, as a new task with a new estimate, approval and client_request_id.' : ''}`,
+            ? ' The gateway keeps this refusal for this client_request_id for 24 hours: once it is fixed, submit this input separately, as a new task with a new estimate, approval and client_request_id.' : ''}${apiErrorLine}`,
         structured: { ...base, submission_state: state, charged: state === 'outcome_unknown' ? 'unknown' : 'no', ...(state === 'outcome_unknown' ? {} : { finishable }),
             error: { category: info.category, ...(info.code ? { code: info.code } : {}), ...(info.status ? { status: info.status } : {}), message: info.message,
                 retryable: state === 'not_submitted' || (info.retryable && !kept), ...(info.retry_after_seconds !== undefined ? { retry_after_seconds: info.retry_after_seconds } : {}),
-                ...(info.request_id ? { request_id: info.request_id } : {}) } } };
+                ...(info.request_id ? { request_id: info.request_id } : {}) }, ...(apiError ? { api_error: apiError } : {}) } };
 }
 /**
  * Several inputs for one model: every input is checked first, the rules are read once, one batch approval (or
@@ -665,7 +671,8 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
             not_submitted: tally('not_submitted'), rejected: tally('rejected'), outcome_unknown: tally('outcome_unknown'), finishable: finishing.length };
         const taskIds = accepted.map(report => report.taskId);
         const heldCredits = accepted.reduce((sum, report) => sum + (report.reserved ?? 0), 0);
-        const lines = [`Submitted ${accepted.length} of ${count} input${count === 1 ? '' : 's'} to ${entry.id}.`];
+        const alias = aliasResolution(args.model, entry);
+        const lines = [...(alias ? [alias.line] : []), `Submitted ${accepted.length} of ${count} input${count === 1 ? '' : 's'} to ${entry.id}.`];
         if (counts.replayed)
             lines.push(`${counts.replayed} of them had been submitted earlier with this client_request_id: the original task${counts.replayed === 1 ? ' was' : 's were'} returned without a new charge.`);
         lines.push(...reports.map(report => report.line));
@@ -725,6 +732,7 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
         lines.push(`client_request_id: ${batchId}`);
         const structured = {
             model: entry.id,
+            ...(alias ? { requested_model: alias.requested_model } : {}),
             type: kind,
             batch: { client_request_id: batchId, ...counts },
             items: reports.map(report => report.structured),

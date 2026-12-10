@@ -7,6 +7,7 @@ import { currentModels } from './catalog-client.js';
 import { closestMatches } from './param-validator.js';
 import { getPricingRules } from './pricing-rules-client.js';
 import { accountPricingStatus, accountRulesAccess, readAccountRulesFirst } from './pricing-rules-estimate.js';
+import { catalogIdOf, findRule, publicIdOf } from './public-model-ids.js';
 function isMediaKind(value) {
     return value === 'image' || value === 'video' || value === 'audio';
 }
@@ -29,9 +30,14 @@ export async function loadCatalog(config, pricingOptions = {}) {
     }
     const entries = new Map();
     for (const model of live.models) {
+        // Availability and health are keyed by the catalog model_id, whatever ID the model is shown under.
         if (model.lifecycle === 'retired' || !live.available.has(model.model_id.toLowerCase()))
             continue;
-        const names = [model.model_id, ...model.aliases];
+        // A model that publishes a public ID is shown, documented and submitted under it; its catalog model_id joins the aliases.
+        const publicId = publicIdOf(model);
+        const id = publicId ?? model.model_id;
+        const aliases = publicId ? [model.model_id, ...model.aliases.filter(alias => alias !== publicId)] : model.aliases;
+        const names = [id, ...aliases];
         if (allowed && !names.some(name => allowed.has(name.toLowerCase())))
             continue;
         const spec = names.map(findModelParams).find(Boolean);
@@ -41,8 +47,8 @@ export async function loadCatalog(config, pricingOptions = {}) {
         const protocol = { image: 'openai-images', video: 'evolink-video-generations', audio: 'openai-audio' }[kind];
         if (!spec && !model.protocols.includes(protocol))
             continue;
-        entries.set(model.model_id, { id: model.model_id, kind, aliases: model.aliases, title: model.display_name,
-            ...(spec ? { spec: { ...spec, model: model.model_id } } : {}) });
+        entries.set(model.model_id, { id, ...(publicId ? { catalogId: model.model_id } : {}), kind, aliases, title: model.display_name,
+            ...(spec ? { spec: { ...spec, model: id } } : {}) });
     }
     if (pricingOptions.skipPricing)
         return { entries: [...entries.values()] };
@@ -60,9 +66,10 @@ export async function loadCatalog(config, pricingOptions = {}) {
         const rejected = new Set(('models' in body ? body.rejected_models ?? [] : []).map(id => id.toLowerCase()));
         const unreadable = [];
         for (const entry of entries.values()) {
-            const rule = rules.find(model => model.model_id.toLowerCase() === entry.id.toLowerCase());
+            // Rows are keyed by the catalog model_id and list its published aliases, the public ID among them.
+            const rule = findRule(rules, entry);
             if (!rule) {
-                if (rejected.has(entry.id.toLowerCase()))
+                if (rejected.has(catalogIdOf(entry).toLowerCase()) || rejected.has(entry.id.toLowerCase()))
                     unreadable.push(entry.id);
                 continue;
             }
@@ -81,6 +88,16 @@ export function findEntry(catalog, id) {
     const lower = id.trim().toLowerCase();
     return catalog.entries.find(entry => entry.id.toLowerCase() === lower)
         ?? catalog.entries.find(entry => entry.aliases?.some(alias => alias.toLowerCase() === lower));
+}
+/**
+ * A model asked for by one of its aliases (a former ID, or the catalog model_id behind a public ID): the line a result
+ * starts with, as get_pricing_rules says it, and the name as asked. Undefined when the model's own ID was asked for.
+ */
+export function aliasResolution(requested, entry) {
+    const asked = requested.trim();
+    if (asked.toLowerCase() === entry.id.toLowerCase())
+        return undefined;
+    return { line: `Requested model ${asked} resolves to ${entry.id} through a published alias.`, requested_model: asked };
 }
 export function suggestModels(catalog, id, kind) {
     const pool = catalog.entries.filter(entry => !kind || entry.kind === kind).map(entry => entry.id);

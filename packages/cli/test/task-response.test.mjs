@@ -123,3 +123,34 @@ test('defensive accepted-error journal survives failures and prevents paid repla
   await media.resume(quote.quote_id);
   assert.equal(data.calls.at(-1).name, 'get_task');
 });
+
+// 2026-12-10: customers get through the CLI what the public API gives them, also when a request is refused.
+test('real CLI shows the task exactly as the API returned it, subtitle links included', async t => {
+  const { f, home } = await setup(t);
+  const body = { id, object: 'audio.generation.task', created: 1796812292, model: 'seed-audio-1.5-video-dubbing', status: 'completed', type: 'audio',
+    progress: 100, task_info: { can_cancel: false }, duration: 43, results: ['https://media.test/dub.mp3'],
+    result_data: [{ audio_url: 'https://media.test/dub.mp3', format: 'mp3', sample_rate: 44100, duration: 17.056,
+      subtitles: [{ format: 'srt', url: 'https://media.test/dub.srt' }, { format: 'jsonl', url: 'https://media.test/dub.jsonl' }] }],
+    usage: { billed_seconds: 18, credits_used: 5.7528, cost: { credits: 5.7528, usd: 0.085, cny: 0.576 } } };
+  f.taskResponse = body;
+  const result = await cli(f, home, ['tasks', 'get', id]);
+  assert.equal(result.code, 0, JSON.stringify(result.view)); assert.equal(result.view.ok, true);
+  assert.deepEqual(result.view.api_task, body);
+  assert.deepEqual(result.view.results.filter(link => link.kind === 'file').map(link => [link.url, link.label]),
+    [['https://media.test/dub.srt', 'subtitles (SRT)'], ['https://media.test/dub.jsonl', 'subtitles (JSONL)']]);
+  assert.ok(result.view.text.includes(`All task fields from the EvoLink API (GET /v1/tasks/${id}): ${JSON.stringify(body)}`));
+});
+
+test('real CLI passes a refused request on exactly as the API returned it, in --json and on stderr', async t => {
+  const { f, home } = await setup(t);
+  const refused = { error: { code: 'task_not_found', message: 'Task not found. See https://api.example.test/help for this account.',
+    type: 'invalid_request_error', param: '', token: 'kept-as-returned' } };
+  f.taskRead = async ({ send }) => send(404, refused);
+  const result = await cli(f, home, ['tasks', 'get', id]);
+  assert.equal(result.code, 1); assert.equal(result.view.ok, false);
+  assert.deepEqual(result.view.error.details.api_error, { status: 404, body: refused });
+  assert.ok(result.view.error.details.text.includes(`Error response from the EvoLink API (HTTP 404): ${JSON.stringify(refused)}`));
+  const text = await cli(f, home, ['tasks', 'get', id], false);
+  assert.equal(text.code, 1);
+  assert.ok(text.stderr.includes('https://api.example.test/help') && text.stderr.includes('kept-as-returned'), text.stderr);
+});

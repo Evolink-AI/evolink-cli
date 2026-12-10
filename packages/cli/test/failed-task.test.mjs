@@ -20,6 +20,24 @@ const CASES = [
   ['invalid_audio', 'invalid_audio'], ['secret.upstream.test', 'unknown_error'], [undefined, 'unknown_error'],
 ];
 const shownFor = gatewayCode => gatewayCode === undefined ? 'Generation failed; the cause is unknown.' : SHOWN;
+// 2026-12-10: the API's own responses (api_task, api_error and the text lines carrying them) are passed on exactly as
+// returned; the leak checks cover everything else the CLI shows.
+const API_LINE = /^\s*(All task fields|All fields|Error response) from the EvoLink API/;
+function withoutApiResponses(value) {
+  if (Array.isArray(value)) return value.map(withoutApiResponses);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'api_task' && key !== 'api_error')
+      .map(([key, child]) => [key, withoutApiResponses(child)]));
+  }
+  return typeof value === 'string' ? value.split('\n').filter(line => !API_LINE.test(line)).join('\n') : value;
+}
+/** What the CLI shows besides the passed-on responses: the JSON view, or stderr with its JSON details, without them. */
+function ownOutput(result) {
+  if (result.view) return JSON.stringify(withoutApiResponses(result.view)) + result.stderr;
+  const at = result.stderr.indexOf('\n{\n');
+  if (at < 0) return result.stderr;
+  return result.stderr.slice(0, at + 1) + JSON.stringify(withoutApiResponses(JSON.parse(result.stderr.slice(at + 1))));
+}
 
 async function homeFor(t) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'evolink-failed-task-'));
@@ -58,7 +76,8 @@ test('tasks get reports the user-facing code, EvoLink explanation and the failed
     assert.ok(result.view.text.includes(`Error: ${code} — ${shownFor(gatewayCode)}\n`));
     assert.ok(result.view.text.includes(NOT_CHARGED));
     assert.doesNotMatch(result.view.text, /verify billing|cannot be verified/);
-    assert.doesNotMatch(result.stdout + result.stderr, LEAKS);
+    assert.doesNotMatch(ownOutput(result), LEAKS);
+    if (gatewayCode !== undefined) assert.deepEqual(result.view.api_task.error, { code: gatewayCode, message: GATEWAY });
   }
   f.tasks.set('cancelled-task', { task_id: 'cancelled-task', status: 'cancelled', type: 'video', model: 'fixture-video' });
   const cancelled = await cli(home, ['tasks', 'get', 'cancelled-task'], { server: f.server });
@@ -81,13 +100,14 @@ test('tasks wait names the error code in JSON and text modes and keeps the expla
     assert.equal(json.view.error.details.task.error.code, code);
     assert.equal(json.view.error.details.task.error.message, shownFor(gatewayCode));
     assert.equal(json.view.error.details.task.billing_note, NOT_CHARGED);
-    assert.doesNotMatch(json.stdout + json.stderr, LEAKS);
+    assert.doesNotMatch(ownOutput(json), LEAKS);
+    if (gatewayCode !== undefined) assert.deepEqual(json.view.error.details.task.api_task.error, { code: gatewayCode, message: GATEWAY });
     const text = await cli(home, ['tasks', 'wait', `wait-${i}`], { server: f.server, json: false });
     assert.equal(text.code, 1); assert.equal(text.stdout, '');
     assert.ok(text.stderr.startsWith(`task_failed: The generation task failed with error code ${code}.\n`), text.stderr);
     assert.ok(text.stderr.includes(NOT_CHARGED));
     assert.ok(text.stderr.includes(shownFor(gatewayCode)));
-    assert.doesNotMatch(text.stderr, LEAKS);
+    assert.doesNotMatch(ownOutput(text), LEAKS);
   }
   // The EvoLink upload guide in a gateway explanation survives the error projection of tasks wait.
   f.tasks.set('wait-docs', failedTask('wait-docs', 'image_processing_error',
@@ -113,8 +133,10 @@ test('tasks list shows each failed row with the user-facing code', async t => {
     assert.equal(result.view.tasks.find(row => row.task_id === `row-${i}`).error_code, code, `row-${i}`);
   }
   assert.equal(result.view.tasks.find(row => row.task_id === 'row-processing').error_code, undefined);
-  // List rows carry codes only; the explanation is read with tasks get.
+  // List rows carry codes only; the explanation is read with tasks get. A row carries links and usage, never the whole
+  // response (MCP plan A, 2026-12-10), so the whole output is checked.
   assert.doesNotMatch(result.stdout + result.stderr, /channel_|secret\.upstream|GATEWAY_PROSE_SENTINEL|"error_code":"failed"/);
+  for (const row of result.view.tasks) assert.equal(row.api_task, undefined, row.task_id);
   const batch = f.restCalls.filter(call => call.path === '/v1/tasks/batch');
   assert.equal(batch.length, 1, 'failed rows are read in one batch');
 });

@@ -7,8 +7,20 @@ import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { searchUsage } from '../src/platform/core/src/services/search-usage.js';
 
-const snapshot = JSON.parse(readFileSync(new URL('./fixtures/search-pricing-20261016.json', import.meta.url)));
+const snapshot = JSON.parse(readFileSync(new URL('./fixtures/agent-visibility-a/search-pricing.json', import.meta.url)));
+// Public rules prc_c259c55355bd307b60548f4c: one 2K image or five seconds at 720p, in UC.
+const prices = {
+  'gemini-3-pro-image-preview': { base: 85156, web: 8871 },
+  'gemini-3.1-flash-image-preview': { base: 63867, web: 8871, image: 8871 },
+  'gemini-nano-banana-2.1': { base: 30845, web: 8568, image: 8568 },
+  'gemini-nano-banana-3': { base: 30845, web: 8568, image: 8568 },
+  'seedance-2.0-text-to-video': { base: 675000, web: 400 },
+  'seedance-2.0-fast-text-to-video': { base: 410065, web: 400 },
+  'seedance-2.5-text-to-video': { base: 1004500, web: 400 },
+  'seedance-2.5-flash-text-to-video': { base: 660000, web: 400 },
+};
 async function fixture(t) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'evolink-search-'));
   const f = { calls: [], changed: false, token: false };
@@ -51,23 +63,27 @@ async function fixture(t) {
   return f;
 }
 const inputFor = model => ({ prompt: 'Search fee acceptance', ...(model.modality === 'image' ? { quality: '2K' } : { duration: 5, quality: '720p' }) });
-const enabled = model => model.model_id.startsWith('doubao') ? { tools: [{ type: 'web_search' }] }
-  : { web_search: true, ...(model.parameters.some(p => p.name === 'image_search_count') ? { image_search: true } : {}) };
+const enabled = model => ({ web_search: true, ...(prices[model.model_id].image ? { image_search: true } : {}) });
 const usageFor = model => model.modality === 'image' && model.model_id.startsWith('gemini') ? { input_tokens: 0, output_tokens: 0 } : {};
 
-test('actual CLI: seven routes show enabled-only search fees in JSON and terminal output', async t => {
+test('actual CLI: eight routes show enabled-only search fees in JSON and terminal output', async t => {
   const f = await fixture(t);
+  assert.deepEqual(snapshot.models.map(model => model.model_id).sort(), Object.keys(prices).sort());
   for (const model of snapshot.models) {
+    const price = prices[model.model_id];
     const args = ['estimate', '--model', model.model_id, '--pricing-parameters', JSON.stringify(usageFor(model))];
     const off = await f.run([...args, '--input', JSON.stringify(inputFor(model))]);
     assert.equal(off.status, 0, JSON.stringify(off)); assert.equal(off.data.search_charges, undefined);
+    assert.equal(off.data.amounts.uc, String(price.base), model.model_id);
     assert.doesNotMatch(off.data.text, /search is enabled/);
     const input = { ...inputFor(model), model_params: enabled(model) };
     const on = await f.run([...args, '--input', JSON.stringify(input)]);
     assert.equal(on.status, 0, JSON.stringify(on)); assert.equal(on.data.estimate.status, 'partial');
     assert.equal(on.data.amount_scope, 'known_components_subtotal');
-    assert.equal(on.data.search_charges.length, model.parameters.some(p => p.name === 'image_search_count') ? 2 : 1);
-    for (const search of on.data.search_charges) assert.equal(search.unit_price_amounts.uc, model.components.find(c => c.role === search.role).rate.uc);
+    assert.equal(on.data.amounts.uc, String(price.base), model.model_id);
+    const rates = Object.fromEntries(on.data.search_charges.map(charge => [charge.role, charge.unit_price_amounts.uc]));
+    assert.equal(on.data.search_charges.length, price.image ? 2 : 1);
+    assert.deepEqual(rates, { web_search: String(price.web), ...(price.image ? { image_search: String(price.image) } : {}) });
     assert.match(on.data.text, /assumes 0 searches and excludes/); assert.match(on.data.text, /multiple searches/);
     const terminal = await f.run([...args, '--input', JSON.stringify(input)], false);
     assert.equal(terminal.status, 0); assert.match(terminal.data, /not a total or an upper bound/);
@@ -79,7 +95,15 @@ test('actual CLI: seven routes show enabled-only search fees in JSON and termina
     assert.deepEqual(f.calls.at(-1), { ...input, model: model.model_id });
     assert.deepEqual(submitted.data.search_charges, on.data.search_charges);
   }
-  assert.equal(f.calls.length, 7);
+  assert.equal(f.calls.length, 8);
+});
+
+test('specialized image routes and former model IDs have no search fee of their own', () => {
+  const input = { model_params: { web_search: true, image_search: true, tools: [{ type: 'web_search' }] } };
+  for (const id of ['gemini-nano-banana-3-svg', 'gemini-nano-banana-3-upscale', 'doubao-seedream-5.5',
+    'doubao-seedream-5.0-lite', 'gemini-3-pro-image', 'gemini-3.1-flash-image']) {
+    assert.deepEqual(searchUsage({ id, kind: 'image', spec: { path: '/v1/images/generations' } }, input), [], id);
+  }
 });
 
 test('actual CLI: expected zero is disclosed, rates are refreshed and an approval never changes search settings', async t => {
@@ -87,8 +111,18 @@ test('actual CLI: expected zero is disclosed, rates are refreshed and an approva
   const input = { ...inputFor(model), model_params: enabled(model) };
   const estimate = counts => ['estimate', '--model', model.model_id, '--input', JSON.stringify(input), '--pricing-parameters',
     JSON.stringify({ ...usageFor(model), ...counts })];
+  const price = prices[model.model_id];
+  const counted = await f.run(estimate({ search_count: 1, image_search_count: 3 }));
+  assert.equal(counted.status, 0);
+  assert.equal(counted.data.amounts.uc, String(price.base + price.web + 3 * price.image));
+  const disabled = { ...input, model_params: { web_search: false, image_search: false } };
+  const conflict = await f.run(['estimate', '--model', model.model_id, '--input', JSON.stringify(disabled),
+    '--pricing-parameters', JSON.stringify({ ...usageFor(model), search_count: 1 })]);
+  assert.equal(conflict.status, 1);
+  assert.equal(conflict.data.error.details.error.code, 'conflicting_quote_parameter');
   const quote = await f.run(estimate({ search_count: 0, image_search_count: 2 }));
   assert.equal(quote.status, 0); assert.match(quote.data.text, /expected usage, not a limit/);
+  assert.equal(quote.data.amounts.uc, String(price.base + 2 * price.image));
   assert.equal(quote.data.pricing_parameters.search_count, 0); assert.equal(quote.data.pricing_parameters.image_search_count, 2);
   const searching = await f.run(estimate({ search_count: 2, image_search_count: 0 }));
   assert.equal(searching.status, 0); assert.equal(searching.data.pricing_parameters.search_count, 2);

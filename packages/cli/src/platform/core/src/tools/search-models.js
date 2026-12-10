@@ -14,17 +14,40 @@ export function modelTitle(entry) {
     const title = entry.spec?.title?.replace(/\s+(interface|api)$/i, '').trim();
     return title || english(entry.title) || english(entry.priced?.description?.slice(0, 120)) || undefined;
 }
-/** Every term must appear somewhere; matches in the model ID count most. */
-export function scoreModel(entry, terms) {
+/**
+ * The alias a result names when some search terms matched only an alias (not the ID, title or description): the alias
+ * holding the most of the query's terms, then the shortest, then the first published.
+ */
+export function namedAlias(aliases, aliasTerms, terms, holds) {
+    let best;
+    for (const alias of aliases) {
+        if (!aliasTerms.some(term => holds(alias, term)))
+            continue;
+        const hits = terms.filter(term => holds(alias, term)).length;
+        if (!best || hits > best.hits || hits === best.hits && alias.length < best.alias.length)
+            best = { alias, hits };
+    }
+    return best?.alias;
+}
+/** Said with results found by an alias. */
+export const ALIAS_MATCH_NOTE = 'A model marked "matched alias" was found by that alias, such as a former ID; the alias still works, and the model\'s own ID is the one shown and submitted.';
+/** Search punctuation is ignored inside model names: wan-3, wan3.0 and wan_3 find the same models. */
+const squash = (value) => value.toLowerCase().replace(/[.\-_\s]/g, '');
+/**
+ * Every term must appear somewhere; matches in the model ID count most. `matchedAlias` names the alias a term matched
+ * when nothing else held it, so a result found by an older name (a model's former ID) says so.
+ */
+export function matchModel(entry, terms) {
     if (terms.length === 0)
-        return 0;
+        return { score: 0 };
     const id = entry.id.toLowerCase();
-    const normalizedId = [id, ...(entry.aliases ?? [])].map(value => value.toLowerCase().replace(/[.\-_\s]/g, ''));
+    const aliases = entry.aliases ?? [];
     const haystack = [id, modelTitle(entry), entry.priced?.description, entry.priced?.vendor, entry.kind]
         .filter(Boolean)
         .join(' ')
         .toLowerCase();
     let total = 0;
+    const aliasTerms = [];
     for (const term of terms) {
         const normalized = term.replace(/[.\-_]/g, '');
         if (id === term)
@@ -33,14 +56,26 @@ export function scoreModel(entry, terms) {
             total += 6;
         else if (id.includes(term))
             total += 4;
-        else if (normalized && normalizedId.some(value => value.includes(normalized)))
+        else if (normalized && squash(id).includes(normalized))
             total += 3;
+        else if (normalized && aliases.some(alias => squash(alias).includes(normalized))) {
+            total += 3;
+            // A term the title or description also holds is not found by the alias alone.
+            if (!haystack.includes(term))
+                aliasTerms.push(normalized);
+        }
         else if (haystack.includes(term))
             total += 1;
         else
             return undefined;
     }
-    return total;
+    const matchedAlias = aliasTerms.length
+        ? namedAlias(aliases, aliasTerms, terms.map(term => term.replace(/[.\-_]/g, '')).filter(Boolean), (alias, term) => squash(alias).includes(term))
+        : undefined;
+    return { score: total, ...(matchedAlias ? { matchedAlias } : {}) };
+}
+export function scoreModel(entry, terms) {
+    return matchModel(entry, terms)?.score;
 }
 /** Whose rates a catalog's starting prices are, for search and recommendation results. */
 export function startingPriceScope(catalog) {
@@ -77,15 +112,16 @@ export function registerSearchModels(server, config) {
             const terms = (query ?? '').toLowerCase().split(/[\s,]+/).filter(Boolean);
             const matches = catalog.entries
                 .filter(entry => type === 'all' || entry.kind === type)
-                .map(entry => ({ entry, score: scoreModel(entry, terms), start: entry.priced ? startingPrice(entry.priced) : undefined, preference: modelPreference(entry) }))
-                .filter((item) => item.score !== undefined)
-                .sort((a, b) => b.score - a.score || Number(!!b.start) - Number(!!a.start)
+                .map(entry => ({ entry, match: matchModel(entry, terms), start: entry.priced ? startingPrice(entry.priced) : undefined, preference: modelPreference(entry) }))
+                .filter((item) => item.match !== undefined)
+                .sort((a, b) => b.match.score - a.match.score || Number(!!b.start) - Number(!!a.start)
                 || (a.preference?.priority ?? Infinity) - (b.preference?.priority ?? Infinity)
                 || a.entry.id.localeCompare(b.entry.id));
             const shown = matches.slice((page - 1) * limit, page * limit);
-            const models = shown.map(({ entry, start, preference }) => ({
+            const models = shown.map(({ entry, match, start, preference }) => ({
                 id: entry.id,
                 aliases: entry.aliases,
+                ...(match.matchedAlias ? { matched_alias: match.matchedAlias } : {}),
                 type: entry.kind,
                 title: modelTitle(entry),
                 from_usd: start?.min_usd,
@@ -97,12 +133,14 @@ export function registerSearchModels(server, config) {
             }));
             const lines = [
                 `${matches.length} model${matches.length === 1 ? '' : 's'} match${terms.length ? ` "${query}"` : ''}${type !== 'all' ? ` (${type})` : ''}${matches.length > shown.length ? `; showing ${shown.length}` : ''}:`,
-                ...shown.map(({ entry, start, preference }) => {
+                ...shown.map(({ entry, match, start, preference }) => {
                     const parts = [`- ${entry.id} [${entry.kind}]`];
                     const title = modelTitle(entry);
                     if (title)
                         parts.push(title);
                     parts.push(start ? `from ${formatPrice(start)}` : 'pricing data unavailable in this catalog');
+                    if (match.matchedAlias)
+                        parts.push(`matched alias ${match.matchedAlias}`);
                     if (!entry.spec)
                         parts.push('parameters not documented');
                     if (preference)
@@ -114,6 +152,8 @@ export function registerSearchModels(server, config) {
                 lines.push('No model matched. Try fewer or broader keywords, or type "all".');
             else
                 lines.push('', `Next: compare suitable models with get_model. Keyword relevance comes first; platform preferences break ties after price availability. Search order is not a quality or popularity ranking, and a unit starting price is not the task total. ${startingPricesNote(catalog)}`);
+            if (shown.some(item => item.match.matchedAlias))
+                lines.push(ALIAS_MATCH_NOTE);
             if (catalog.pricingWarning)
                 lines.push(`Note: ${catalog.pricingWarning}`);
             return ok(lines.join('\n'), {

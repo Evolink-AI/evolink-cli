@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { getCredits } from '../services/api-client.js';
 import { MAX_BATCH_ITEMS, batchTotal } from '../services/batch-generation.js';
-import { resolveModel, suggestModels } from '../services/model-catalog.js';
+import { aliasResolution, resolveModel, suggestModels } from '../services/model-catalog.js';
 import { formatIssues, validateInput } from '../services/param-validator.js';
 import { formatEstimateRange } from '../services/pricing-client.js';
 import { PricingRulesError, reusablePricingRules } from '../services/pricing-rules-client.js';
@@ -16,6 +16,7 @@ import { trackedLink } from '../services/utm.js';
 import { currentCredentialMode } from '../request-context.js';
 import { MEDIA_SECONDS_DESCRIPTION, MEDIA_SECONDS_MAX, READ_ONLY, dailyLimitOf, errorResult, failure, money, ok, retryText } from './shared.js';
 import { pricingCallLimitReached } from '../services/pricing-call-limit.js';
+import { catalogIdOf } from '../services/public-model-ids.js';
 export function registerEstimateCost(server, config) {
     server.registerTool('estimate_cost', {
         title: 'Estimate cost',
@@ -51,8 +52,9 @@ export function registerEstimateCost(server, config) {
             }
             // The account's own prices when this request carries a credential; otherwise the public default ones.
             const account = accountRulesAccess(config);
+            const alias = aliasResolution(model, entry);
             if (inputs !== undefined)
-                return await estimateBatch(config, entry, inputs, { mediaSeconds, pricingParameters, pricingSource, account });
+                return await estimateBatch(config, entry, inputs, { mediaSeconds, pricingParameters, pricingSource, account, alias });
             const prepared = prepareSeedanceInput(entry, qwenTTSInput(entry.id, input ?? {}));
             const values = prepared.input;
             const validation = entry.spec ? validateInput(entry.spec, values) : undefined;
@@ -65,7 +67,7 @@ export function registerEstimateCost(server, config) {
                 return limitFailure(over, pricingSource);
             const rulesEstimate = await createRulesEstimate(entry, values, { mediaSeconds, pricingParameters, reuseRules: config.reusePricingRules === true, account });
             const estimate = rulesEstimate.estimate, scope = rulesEstimate.approval.price_scope;
-            const lines = [`Estimate for ${entry.id} (${entry.kind}); nothing was submitted or charged.`];
+            const lines = [...(alias ? [alias.line] : []), `Estimate for ${entry.id} (${entry.kind}); nothing was submitted or charged.`];
             if (!validation) {
                 lines.push('Input not checked: this model\'s parameters are not documented here.');
             }
@@ -104,6 +106,7 @@ export function registerEstimateCost(server, config) {
             const priced = estimate.status !== 'needs_input';
             const structured = {
                 model: entry.id,
+                ...(alias ? { requested_model: alias.requested_model } : {}),
                 type: entry.kind,
                 pricing_scope: scope,
                 ...accountPricingStatus(account, scope, rulesEstimate.account_fallback),
@@ -164,7 +167,8 @@ function closingLine(scope, reference, batch) {
 }
 /** Only an estimate that reads the platform's rules counts; one answered from rules read moments ago does not. */
 function estimateLimitReached(config, entry, account) {
-    const reused = config.reusePricingRules === true && reusablePricingRules({ model: entry.id.toLowerCase(), view: 'full' }, account);
+    // The name readPricingRulesFor reads the rules by.
+    const reused = config.reusePricingRules === true && reusablePricingRules({ model: catalogIdOf(entry).toLowerCase(), view: 'full' }, account);
     const over = reused ? undefined : pricingCallLimitReached('estimate_cost');
     return over;
 }
@@ -274,7 +278,8 @@ async function estimateBatch(config, entry, inputs, options) {
     if (readAt)
         combined.notes.push(recentRulesNote(readAt));
     const count = inputs.length;
-    const lines = [`Estimate for ${count} input${count === 1 ? '' : 's'} of ${entry.id} (${entry.kind}); nothing was submitted or charged.`];
+    const lines = [...(options.alias ? [options.alias.line] : []),
+        `Estimate for ${count} input${count === 1 ? '' : 's'} of ${entry.id} (${entry.kind}); nothing was submitted or charged.`];
     lines.push(entry.spec ? 'Inputs look valid.' : 'Inputs not checked: this model\'s parameters are not documented here.');
     const warnings = checks.flatMap((check, index) => located(index, check?.warnings ?? []));
     if (warnings.length)
@@ -308,6 +313,7 @@ async function estimateBatch(config, entry, inputs, options) {
     const rule = results[0].rule;
     const structured = {
         model: entry.id,
+        ...(options.alias ? { requested_model: options.alias.requested_model } : {}),
         type: entry.kind,
         batch,
         pricing_scope: scope,
