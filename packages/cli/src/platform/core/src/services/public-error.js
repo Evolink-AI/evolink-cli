@@ -49,7 +49,42 @@ export function publicLabel(value) {
         return undefined;
     return publicText(value) === value ? value : undefined;
 }
+/**
+ * What the EvoLink API returned is passed on exactly as returned (2026-12-10): api_error (a refused request's HTTP
+ * status and JSON error response), api_task (a task as returned) and the text lines that carry them are never cleaned or cut.
+ */
+const PASSED_ON_KEYS = new Set(['api_error', 'api_task']);
+const PASSED_ON_LINE = /^\s*(All task fields|All fields|Error response) from the EvoLink API/;
+/** The longest a failure's own text gets, as publicText cuts one string. */
+const TOOL_TEXT_MAX = 2000;
+function passedOn(value) {
+    try {
+        return JSON.parse(JSON.stringify(value));
+    }
+    catch {
+        return undefined;
+    }
+}
+/** A failure's text: its own lines cleaned like any public text (2,000 characters in all), the API's response lines as they are. */
+export function publicToolText(text) {
+    let left = TOOL_TEXT_MAX;
+    const lines = [];
+    for (const line of text.split('\n')) {
+        if (PASSED_ON_LINE.test(line)) {
+            lines.push(line);
+            continue;
+        }
+        if (left <= 0)
+            continue;
+        const cleaned = publicText(line).slice(0, left);
+        left -= cleaned.length + 1;
+        lines.push(cleaned);
+    }
+    return lines.join('\n');
+}
 export function publicErrorDetails(value, depth = 0, seen = new WeakSet(), key = '') {
+    if (PASSED_ON_KEYS.has(key))
+        return passedOn(value);
     if (depth > 8)
         return '[truncated]';
     if (typeof value === 'string')

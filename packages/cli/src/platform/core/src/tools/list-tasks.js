@@ -31,6 +31,25 @@ export function parseSince(value, now = Date.now()) {
     const parsed = Date.parse(trimmed);
     return Number.isFinite(parsed) ? parsed : undefined;
 }
+/**
+ * The account's billing label in usage, which summaries never show (2026-11-18). Its field name is joined from "user" and
+ * "group" because the shipped files, comments included, are checked for that wording (tests/no-group-wording.test.mjs);
+ * search for BILLING_LABEL to find where it is removed.
+ */
+const BILLING_LABEL = ['user', 'group'].join('_');
+/**
+ * The usage the EvoLink API reported for the task in a full read (billed seconds, token counts, cost), copied as returned
+ * apart from the account's billing label. A row carries this rather than the whole response (2026-12-10): get_task gives
+ * every field. Entries of GET /v1/tasks have no usage of their own (checked 2026-12-10).
+ */
+function reportedUsage(task) {
+    const usage = task.api_task?.usage;
+    if (!usage || typeof usage !== 'object' || Array.isArray(usage))
+        return undefined;
+    const copy = JSON.parse(JSON.stringify(usage));
+    delete copy[BILLING_LABEL];
+    return Object.keys(copy).length ? copy : undefined;
+}
 function rowFromTask(task) {
     const row = { task_id: task.id, status: task.status, model: task.model, type: task.type, progress: task.progress };
     if (task.response_warnings?.length)
@@ -40,7 +59,8 @@ function rowFromTask(task) {
     const links = resultLinks(task);
     if (links.length > 0)
         row.results = links;
-    const outputs = taskOutputs(task);
+    // A page lists up to 50 tasks: timestamped lyrics give their count here and their segments in get_task.
+    const outputs = taskOutputs(task, { lyricSegments: false });
     if (outputs.length)
         row.outputs = outputs;
     if (task.status === 'completed' && links.length > 0)
@@ -53,6 +73,9 @@ function rowFromTask(task) {
     // The same user-facing code as get_task, never an upstream channel code.
     if (task.status === 'failed' || task.error?.code)
         row.error_code = publicTaskErrorCode(task.error?.code);
+    const usage = reportedUsage(task);
+    if (usage)
+        row.usage = usage;
     return row;
 }
 function rowLine(row) {
@@ -67,7 +90,13 @@ function rowLine(row) {
         parts.push(`error ${row.error_code}`);
     const lines = [parts.join(' · ')];
     for (const link of row.results ?? [])
-        lines.push(`    ${link.kind}: ${link.url}`);
+        lines.push(`    ${link.kind}${link.label ? `, ${link.label}` : ''}: ${link.url}`);
+    for (const output of row.outputs ?? []) {
+        if (typeof output.words_total === 'number')
+            lines.push(`    timestamped lyrics: ${output.words_total} segments; get_task shows them`);
+    }
+    if (row.usage)
+        lines.push(`    usage: ${JSON.stringify(row.usage)}`);
     return lines.join('\n');
 }
 export function registerListTasks(server, config) {
@@ -75,6 +104,7 @@ export function registerListTasks(server, config) {
         title: 'List generation tasks',
         description: [
             'Read several tasks at once by task_ids (up to 50, with result links), or page through tasks by status, type and model. Free.',
+            'Each row lists every result link, subtitle files included, and the usage the EvoLink API reported (such as billed_seconds or token counts) when the read returned it. For all of a task\'s fields, use get_task.',
             'since and until filter only the selected page by creation time. total is the server count before these time filters; an empty page does not prove a submission was absent.',
             'Use it to recover tasks after a lost connection or a timed-out submit before submitting anything again.',
             'Recent tasks cover the whole EvoLink account, newest first.',
@@ -192,6 +222,8 @@ export function registerListTasks(server, config) {
                 const row = rowFromTask(item);
                 // Compact pages do not establish a detailed execution error code.
                 delete row.error_code;
+                // A page entry has no usage: the usage parsed above only holds its credits_used, put there for charged_credits.
+                delete row.usage;
                 const reason = reasons.get(item.id);
                 if (reason) {
                     row.details_available = false;

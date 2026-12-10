@@ -37,6 +37,60 @@ const schema = {
         refunded_credits: 'number', refunded_at: 'text' },
     error: { code: 'text', message: 'task_message', type: 'text', suggestion: 'text' }, request_id: 'id',
 };
+/**
+ * The most lyric segments one timestamped-lyrics result keeps: a song has a few hundred (a segment is a word, or a word
+ * with the structure marker or line break before it). The rest are only counted in words_total, so one result stays
+ * well within clients' limits on a tool result.
+ */
+export const LYRIC_SEGMENTS_MAX = 600;
+/** One segment's text is cut at this many characters. */
+const LYRIC_TEXT_MAX = 300;
+/** The one object result with a words list: timestamped lyrics. Every other result keeps its own reading. */
+const isTimestampedLyrics = (value) => record(value) && Object.hasOwn(value, 'words');
+function lyricTime(segment, key, path, warnings) {
+    const value = segment[key];
+    if (value === null)
+        return null;
+    // A segment that was not aligned keeps the times it came with, whatever they are.
+    if (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 1e9)
+        return value;
+    warnings.add(`${path}.${key}`);
+    return null;
+}
+function lyricSegment(value, path, warnings) {
+    if (!record(value) || typeof value.text !== 'string') {
+        warnings.add(path);
+        return [];
+    }
+    if (typeof value.aligned !== 'boolean')
+        warnings.add(`${path}.aligned`);
+    return [{ text: publicText(value.text).slice(0, LYRIC_TEXT_MAX), start: lyricTime(value, 'start', path, warnings),
+            end: lyricTime(value, 'end', path, warnings), aligned: value.aligned === true }];
+}
+/** Only the documented fields: the source song, its segments (up to LYRIC_SEGMENTS_MAX, with the total) and the error rate. */
+function timestampedLyrics(value, warnings) {
+    const lyrics = {};
+    const source = normalize(value.source_task_id, 'task_id', 'result_data.source_task_id', warnings);
+    if (typeof source === 'string')
+        lyrics.source_task_id = source;
+    const resultId = normalize(value.result_id, 'id', 'result_data.result_id', warnings);
+    if (typeof resultId === 'string')
+        lyrics.result_id = resultId;
+    if (Array.isArray(value.words)) {
+        lyrics.words = value.words.slice(0, LYRIC_SEGMENTS_MAX).flatMap((item, index) => lyricSegment(item, `result_data.words[${index}]`, warnings));
+        lyrics.words_total = value.words.length;
+    }
+    else
+        warnings.add('result_data.words');
+    if (value.alignment_error_rate === null)
+        lyrics.alignment_error_rate = null;
+    else {
+        const rate = normalize(value.alignment_error_rate, 'number', 'result_data.alignment_error_rate', warnings);
+        if (typeof rate === 'number')
+            lyrics.alignment_error_rate = rate;
+    }
+    return lyrics;
+}
 function url(value) {
     if (typeof value !== 'string' || value.length > 16384)
         return;
@@ -89,6 +143,19 @@ function normalize(value, rule, path, warnings) {
         warnings.add(path);
     return result;
 }
+/**
+ * api_task: the task exactly as the EvoLink API returned it. Customers get through MCP and the CLI everything the public
+ * API gives them, with nothing left out or changed (2026-12-10), so fields a model adds (subtitle files, usage details)
+ * need no change here. A JSON copy, so nothing done to the summary later touches it.
+ */
+function apiTask(value) {
+    try {
+        return JSON.parse(JSON.stringify(value));
+    }
+    catch {
+        return undefined; // Only values no JSON response can hold (a BigInt, a cycle) end up here.
+    }
+}
 /** Project known public fields; model-specific omissions do not invalidate a task. */
 export function parseTaskReceipt(value, requestId) {
     if (!record(value) || !taskIdentifier(value.id))
@@ -134,6 +201,9 @@ export function parseTaskReceipt(value, requestId) {
             if (value.result_data.length > 100)
                 warnings.add('result_data.truncated');
         }
+        else if (isTimestampedLyrics(value.result_data)) {
+            task.result_data = timestampedLyrics(value.result_data, warnings);
+        }
         else {
             const parsed = normalize(value.result_data, outputSchema, 'result_data', warnings);
             if (parsed !== undefined)
@@ -142,6 +212,9 @@ export function parseTaskReceipt(value, requestId) {
     }
     if (requestId && publicIdentifier(requestId))
         task.request_id = requestId;
+    const copy = apiTask(value);
+    if (copy)
+        task.api_task = copy;
     if (warnings.size)
         task.response_warnings = [...warnings].slice(0, 100);
     return task;

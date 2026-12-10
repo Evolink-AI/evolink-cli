@@ -40,6 +40,9 @@ const derived = {
     'doubao-seedream-5.0-pro output_images_standard': input => seedreamProTier(input) === '2K' ? 0 : 1,
     'doubao-seedream-5.5 output_images_2k': input => seedreamProTier(input) === '2K' ? 1 : 0,
     'doubao-seedream-5.5 output_images_standard': input => seedreamProTier(input) === '2K' ? 0 : 1,
+    // Nano Banana 3 bills a mask as one more input image alongside the references.
+    'gemini-nano-banana-3 input_images': input => typeof input.mask_url === 'string' && input.mask_url.trim()
+        ? (Array.isArray(input.image_urls) ? input.image_urls.length : 0) + 1 : undefined,
     'doubao-seedream-5.5-layerize input_images': () => 1,
     'doubao-seedream-5.5-layerize output_images_2k': layerCount,
     'doubao-seedream-5.5-layerize output_images_standard': () => 0,

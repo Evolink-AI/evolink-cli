@@ -1,7 +1,7 @@
 // Copyright 2024 EvoLink AI. SPDX-License-Identifier: Apache-2.0
 // Generated from Evolink-AI/evolink-mcp; adapted for direct REST operations. See platform/LICENSE and platform/NOTICE.
 import { CredentialError } from '../config.js';
-import { publicIdentifier, publicErrorDetails, publicText } from '../services/public-error.js';
+import { publicIdentifier, publicErrorDetails, publicToolText } from '../services/public-error.js';
 import { processCredentialsAllowed } from '../request-context.js';
 import { ApiHttpError } from '../services/api-client.js';
 import { CREDITS_PER_USD, formatCredits, formatUsd } from '../services/error-handler.js';
@@ -26,7 +26,7 @@ export function ok(text, structured, resources = []) {
     return { content: [{ type: 'text', text }, ...resources], structuredContent: { ok: true, ...structured } };
 }
 export function failure(text, structured) {
-    return { content: [{ type: 'text', text: publicText(text) }], structuredContent: { ok: false, ...(structured.charged === 'no' ? { submission_state: 'not_submitted' } : {}), ...publicErrorDetails(structured) }, isError: true };
+    return { content: [{ type: 'text', text: publicToolText(text) }], structuredContent: { ok: false, ...(structured.charged === 'no' ? { submission_state: 'not_submitted' } : {}), ...publicErrorDetails(structured) }, isError: true };
 }
 export function money(credits) {
     if (typeof credits !== 'number' || !Number.isFinite(credits))
@@ -103,6 +103,17 @@ export function errorSummary(error) {
     return { category: info.category, ...(info.code ? { code: info.code } : {}), ...(info.status ? { status: info.status } : {}) };
 }
 /** Converts a thrown error into a tool error with a category and a concrete next step. */
+/** The HTTP status and JSON error response the EvoLink API returned for a refused request, as it returned them. */
+export function apiErrorOf(error) {
+    if (!(error instanceof ApiHttpError) || error.apiBody === undefined)
+        return undefined;
+    try {
+        return { status: error.status, body: JSON.parse(JSON.stringify(error.apiBody)) };
+    }
+    catch {
+        return undefined;
+    }
+}
 export function errorResult(error, context = {}) {
     const info = infoFor(error);
     const requestId = publicIdentifier(info.request_id);
@@ -133,6 +144,10 @@ export function errorResult(error, context = {}) {
         else
             lines.push(beforeSubmit ? 'Nothing was submitted or charged.' : 'Nothing was submitted or charged. Gateway admission rejected the generation before dispatch.');
     }
+    // The error response exactly as the EvoLink API returned it: customers get what the public API gives them (2026-12-10).
+    const apiError = apiErrorOf(error);
+    if (apiError)
+        lines.push(`Error response from the EvoLink API (HTTP ${apiError.status}): ${JSON.stringify(apiError.body)}`);
     lines.push(`Next step: ${info.next_step}`);
     const websiteCheck = queryUnverified || charged === 'unknown';
     if (websiteCheck)
@@ -147,6 +162,7 @@ export function errorResult(error, context = {}) {
         lines.push(`Request ID: ${requestId}`);
     return failure(lines.join('\n'), {
         error: info,
+        ...(apiError ? { api_error: apiError } : {}),
         ...(charged ? { charged } : {}),
         ...(submissionState ? { submission_state: submissionState } : {}),
         ...(clientRequestId && context.paid ? { client_request_id: clientRequestId } : {}),

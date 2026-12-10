@@ -10,6 +10,7 @@ import { QuoteError, compareDecimal, isUsageParameter, prepareQuoteParameters, q
 import { prepareSeedanceInput } from './seedance-input.js';
 import { searchUsage } from './search-usage.js';
 import { CONSERVATIVE_QUOTE_PARAMETERS } from './pricing-derived.js';
+import { catalogIdOf, findRule, ruleIsFor } from './public-model-ids.js';
 import { INPUT_IMAGE_TOKENS, SVG_AUTHOR_INPUT_TOKENS, SVG_AUTHOR_OUTPUT_TOKENS, SVG_DEFAULT_AUTHOR, isTokenImageModel, tokenImageReservation } from './gpt-image-tokens.js';
 import { OMNI_IMAGE_TOKENS, OMNI_UNREAD_TIER, isOmniTokenModel, omniInputTiers, omniLowerInputTier, omniQuotedTier, omniReservation } from './omni-tokens.js';
 import { isQwenTTSModel, qwenTTSInput, qwenTTSReservation } from './qwen-tts-tokens.js';
@@ -569,8 +570,9 @@ export function shownQuoteParameters(rule, params) {
 }
 /** countPromptTokens replaces the approximate prompt token count, for comparing with the gateway's exact count. */
 export function calculateRulesEstimate(body, entry, input, options = {}) {
-    const rule = 'model' in body ? body.model : body.models.find(model => model.model_id === entry.id);
-    if (!rule || rule.model_id !== entry.id.toLowerCase() || rule.modality !== entry.kind || rule.policy_source !== 'published' || rule.pricing_status !== 'available') {
+    // A public ID's rules are its catalog model's: read by that model_id, or its row in a cached list.
+    const rule = 'model' in body ? body.model : findRule(body.models, entry);
+    if (!rule || !ruleIsFor(rule, entry) || rule.modality !== entry.kind || rule.policy_source !== 'published' || rule.pricing_status !== 'available') {
         fail('pricing_rules_unavailable', 'This model has no available published media pricing policy.');
     }
     // The approval and every note say whose prices these are: the body's own scope, never an assumption.
@@ -690,6 +692,9 @@ export function calculateRulesEstimate(body, entry, input, options = {}) {
                         : status === 'token_billed' && qwen ? qwenNotes(qwen, ignored)
                             : status === 'token_billed' && minimax ? minimaxNotes(minimax, ignored)
                                 : ['Confirm the estimated cost before generation. Actual billed usage and final charges may differ.']] };
+    if (entry.id === 'gemini-nano-banana-3') {
+        estimate.notes.push('Separating layers or extracting multiple objects can return several images. You are billed for the number of images returned.');
+    }
     if (zeroUsage.length)
         estimate.notes.push(`pricing_parameters ${zeroUsage.join(', ')} given as 0 would price this generation at 0. No media generation is free, so ${zeroUsage.length > 1 ? 'they count' : 'it counts'} as missing.`);
     if (ignored.length && status !== 'token_billed')
@@ -807,7 +812,8 @@ async function readRules(model, options, account) {
  * prices it carries.
  */
 export async function readPricingRulesFor(entry, options = {}) {
-    const model = entry.id.toLowerCase();
+    // By the catalog model_id, whatever ID the entry is shown under: the requests and prices of a public ID are its model's.
+    const model = catalogIdOf(entry).toLowerCase();
     return readAccountRulesFirst(options.account, account => readRules(model, options, account), options.signal);
 }
 /**

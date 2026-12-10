@@ -4,7 +4,7 @@ import { gatewayAuthHeaders } from '../config.js';
 import { currentRequestCredentials } from '../request-context.js';
 import { classifyGatewayError, formatGatewayError, runGrantAdmissionRejected } from './error-handler.js';
 import { parseBatchTasks, parseTaskReceipt, parseTaskResponse } from './task-response.js';
-import { DEFAULT_READ_TIMEOUT_MS, DEFAULT_SUBMIT_TIMEOUT_MS, MAX_RETRY_DELAY_MS, MIN_READ_MS, PaidRequestOutcomeUnknownError, RequestTimeoutError, SubmissionNotStartedError, TaskQueryTimeoutError, WORKFLOW_CALL_SOURCE, evoHeaders, fetchWithTimeout, monotonicNow, newRunId, parseRetryAfter, readJsonBody, remainingMs, requestedRetryAfterMs, responseRequestId, timeoutFromEnv, } from './http-policy.js';
+import { DEFAULT_READ_TIMEOUT_MS, DEFAULT_SUBMIT_TIMEOUT_MS, MAX_RETRY_DELAY_MS, MIN_READ_MS, PaidRequestOutcomeUnknownError, RequestTimeoutError, SubmissionNotStartedError, TaskQueryTimeoutError, WORKFLOW_CALL_SOURCE, evoHeaders, fetchWithTimeout, monotonicNow, isMadeUpBody, newRunId, parseRetryAfter, readJsonBody, remainingMs, requestedRetryAfterMs, responseRequestId, timeoutFromEnv, } from './http-policy.js';
 // --- Error class for HTTP-level failures ---
 export class ApiHttpError extends Error {
     status;
@@ -14,6 +14,8 @@ export class ApiHttpError extends Error {
     submissionState;
     /** Retry-After as the server sent it, without the general 30 s cap. */
     requestedRetryAfterMs;
+    /** The JSON error response exactly as the EvoLink API returned it; tools pass it on as api_error (2026-12-10). */
+    apiBody;
     constructor(status, message, retryAfterMs, requestId, info, submissionState) {
         super(message);
         this.status = status;
@@ -136,6 +138,8 @@ async function rawRequest(config, options) {
             const info = classifyGatewayError(response.status, data, retryAfterMs, requestId);
             const error = new ApiHttpError(response.status, formatGatewayError(info), retryAfterMs, info.request_id, info, isPaid ? (verifiedPrechargeRejection(response.status, info.code) ? 'rejected' : 'outcome_unknown') : undefined);
             error.requestedRetryAfterMs = requestedRetryAfterMs(response.headers.get('retry-after'));
+            if (data !== null && typeof data === 'object' && !isMadeUpBody(data))
+                error.apiBody = data;
             throw error;
         }
         if (isPaid && (!data || typeof data !== 'object' || Array.isArray(data)

@@ -174,6 +174,15 @@ export async function fetchWithTimeout(url, init, timeoutMs, fetchImpl) {
     }
 }
 /** Bound body consumption as well as response headers. Cancelling a reader also closes stalled streams. */
+/** Bodies readJsonBody stands in for an empty or non-JSON response (a proxy's HTML page): not the API's own response. */
+const madeUpBodies = new WeakSet();
+function madeUp(body) {
+    madeUpBodies.add(body);
+    return body;
+}
+export function isMadeUpBody(value) {
+    return typeof value === 'object' && value !== null && madeUpBodies.has(value);
+}
 export async function readJsonBody(response, timeoutMs = DEFAULT_READ_TIMEOUT_MS, operationSignal) {
     const signals = [currentRequestCredentials()?.http?.signal, operationSignal].filter((signal) => !!signal);
     const reader = response.body?.getReader();
@@ -203,12 +212,12 @@ export async function readJsonBody(response, timeoutMs = DEFAULT_READ_TIMEOUT_MS
                 }
             })]);
         if (!body)
-            return {};
+            return madeUp({});
         try {
             return JSON.parse(body);
         }
         catch {
-            return { message: body.slice(0, 2000) };
+            return madeUp({ message: body.slice(0, 2000) });
         }
     }
     finally {
