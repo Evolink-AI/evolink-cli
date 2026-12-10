@@ -1,5 +1,5 @@
 import { PlatformClient } from './platform/core/src/platform-client.js';
-import { CliError, requireThat, safeMessage } from './errors.mjs';
+import { CliError, requireThat, safeMessage, safeText } from './errors.mjs';
 import { API, FILES, USER_AGENT, loopback, serviceURL } from './network.mjs';
 import { CLI_VERSION } from './version.mjs';
 
@@ -60,7 +60,7 @@ export class Api {
         if (attempt === 0 && data?.error?.status === 401 && data?.charged !== 'unknown') continue;
         const taskReadCode = ['task_response_invalid', 'task_identity_mismatch', 'task_status_unknown', 'task_query_timeout'].includes(data?.error?.code) ? data.error.code : undefined;
         throw new CliError(this.signal?.aborted ? 'interrupted' : taskReadCode || data?.error?.category || 'api_failed',
-          safeMessage(data?.error?.message || text || 'The EvoLink request was refused.'), { ...data, text: safeMessage(text) }, this.signal?.aborted ? 130 : 1);
+          safeMessage(data?.error?.message || text || 'The EvoLink request was refused.'), { ...data, text: safeText(text) }, this.signal?.aborted ? 130 : 1);
       }
       requireThat(data?.ok === true, 'unsupported_response', 'EvoLink returned no structured result. Update the CLI or reconnect.');
       return { ...data, text, _binding: access.binding };
