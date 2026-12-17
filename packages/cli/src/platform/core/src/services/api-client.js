@@ -44,9 +44,9 @@ function stopped(signal) {
     return !!signal?.aborted || !!currentRequestCredentials()?.http?.signal?.aborted;
 }
 function isRetryable(error) {
-    // Key and balance rejections are always HTTP 402, so they are never retried here.
+    // A wallet cooldown also uses 429. A transport retry cannot resolve it.
     if (error instanceof ApiHttpError)
-        return RETRYABLE_STATUS_CODES.has(error.status);
+        return error.info?.category !== 'wallet_cooldown' && RETRYABLE_STATUS_CODES.has(error.status);
     if (error instanceof PaidRequestOutcomeUnknownError)
         return true;
     if (error instanceof RequestTimeoutError)
@@ -71,6 +71,8 @@ export async function withRetry(fn, retries, baseDelayMs, budget = {}) {
                 if (budget.deadline === undefined) {
                     const retryAfterMs = error instanceof ApiHttpError ? error.retryAfterMs : undefined;
                     await sleep(Math.min(retryAfterMs ?? baseDelayMs * (attempt + 1), MAX_RETRY_DELAY_MS), budget.signal);
+                    if (stopped(budget.signal))
+                        throw error;
                     continue;
                 }
                 // A task wait never retries before the server's requested pause, and ends instead of running past its window.
@@ -99,6 +101,10 @@ async function rawRequest(config, options) {
     let timeout;
     try {
         headers = { ...gatewayAuthHeaders(), Accept: 'application/json', ...evoHeaders(options.tool ?? 'unknown') };
+        if (options.batchIdentity || options.billingKeyRef)
+            headers['X-Evo-Batch-Identity'] = 'v1';
+        if (options.billingKeyRef)
+            headers['X-Evo-Expected-Billing-Key'] = options.billingKeyRef;
         if (options.workflow) {
             headers['X-EvoLink-Workflow-Run'] = options.workflow.run_id;
             headers['X-EvoLink-Workflow-Step'] = options.workflow.step;
@@ -160,6 +166,8 @@ async function rawRequest(config, options) {
 function verifiedPrechargeRejection(status, code) {
     if (status < 400 || !code)
         return false;
+    if (status === 429 && code === 'wallet_cooldown')
+        return true;
     if (runGrantAdmissionRejected(status, code))
         return true;
     return new Set([
@@ -170,7 +178,7 @@ function verifiedPrechargeRejection(status, code) {
         'mcp_service_unauthorized', 'mcp_connection_required', 'mcp_route_not_allowed', 'mcp_token_invalid', 'user_disabled',
         'agent_session_unavailable', 'mcp_connection_create_failed', 'mcp_channel_disabled',
         // The workflow binding of a submission is checked before idempotency, distribution and reservation.
-        'invalid_workflow',
+        'billing_key_changed', 'invalid_workflow',
     ]).has(code.toLowerCase());
 }
 /**
@@ -184,10 +192,10 @@ export async function submitTask(config, options) {
         method: 'POST',
         path: options.path,
         body: options.body,
-        workflow: options.workflow,
+        workflow: options.workflow, billingKeyRef: options.billingKeyRef,
         tool: options.tool,
         idempotencyKey,
-    }).catch((error) => { options.onAttemptError?.(error); throw error; }), 1, 500);
+    }).catch((error) => { options.onAttemptError?.(error); throw error; }), 1, 500, { signal: options.retrySignal });
     const receipt = parseTaskReceipt(data, requestId);
     if (headers.get('idempotency-replayed') === 'true')
         receipt.idempotency_replayed = true;
@@ -277,8 +285,8 @@ export async function requestUploadToken(config, tool) {
     return { token, expiresAt };
 }
 /** Account balance and this key's usage (GET /v1/credits). */
-export async function getCredits(config, tool = 'check_balance') {
-    const { data, requestId } = await withRetry(() => rawRequest(config, { method: 'GET', path: '/v1/credits', tool }), 2, 1000);
+export async function getCredits(config, tool = 'check_balance', budget = {}, batchIdentity = false) {
+    const { data, requestId } = await withRetry(() => rawRequest(config, { method: 'GET', path: '/v1/credits', batchIdentity, tool, deadline: budget.deadline, signal: budget.signal }), 2, 1000, budget);
     if (data.success === false || !data.data?.user || !data.data?.token) {
         const info = classifyGatewayError(500, { error: { message: data.message || 'The balance could not be read.' } }, undefined, requestId);
         throw new ApiHttpError(500, formatGatewayError(info), undefined, requestId, info);

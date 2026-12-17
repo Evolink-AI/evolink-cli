@@ -26,7 +26,9 @@ export function publicText(value) {
             const url = new URL(candidate);
             if (url.origin === 'https://evolink.ai' && !url.username && !url.password && !url.hash
                 && ['/dashboard', '/dashboard/credits', '/dashboard/keys', '/dashboard/mcp'].includes(url.pathname)
-                && [...url.searchParams].every(([key, v]) => key.startsWith('utm_') && /^[a-z0-9_-]{1,80}$/i.test(v) || key === 'tab' && v === 'mcp'))
+                && url.searchParams.getAll('key').length <= 1
+                && [...url.searchParams].every(([key, v]) => (key === 'key' && url.pathname === '/dashboard/keys'
+                    && /^[1-9]\d{0,15}$/.test(v) && Number.isSafeInteger(Number(v))) || key.startsWith('utm_') && /^[a-z0-9_-]{1,80}$/i.test(v) || key === 'tab' && v === 'mcp'))
                 return value;
             // Official documentation pages, which gateway task errors link to (for example the upload guide).
             if (url.origin === 'https://evolink.ai' && !url.username && !url.password

@@ -1,8 +1,8 @@
 // Copyright 2024 EvoLink AI. SPDX-License-Identifier: Apache-2.0
 // Generated from Evolink-AI/evolink-mcp; adapted for direct REST operations. See platform/LICENSE and platform/NOTICE.
 import { publicIdentifier, publicLabel, publicNumber, publicText } from './public-error.js';
-import { currentCredentialMode } from '../request-context.js';
-import { API_KEYS_URL, MCP_CONSOLE_URL, MCP_KEY_NAME, TOP_UP_URL, siteUrl } from './http-policy.js';
+import { currentRequestCredentials, currentCredentialMode } from '../request-context.js';
+import { API_KEYS_URL, DASHBOARD_URL, MCP_CONSOLE_URL, MCP_KEY_NAME, TOP_UP_URL, siteUrl } from './http-policy.js';
 import { trackedLink } from './utm.js';
 /** Gateway display rate: 1 USD = 6.8 CNY and 1 CNY = 10 credits. */
 export const CREDITS_PER_USD = 68;
@@ -36,7 +36,9 @@ function envelope(body) {
         return record.error;
     // files-api: { success: false, code, msg }; OAuth-style: { error: "x", error_description: "…" }
     return {
-        code: typeof record.error === 'string' ? record.error : record.code,
+        code: typeof record.error === 'string' ? record.error :
+            record.success === false && record.code === 401 && typeof record.reason === 'string'
+                && ['account_balance_insufficient', 'key_quota_exhausted', 'key_daily_quota_exhausted', 'key_expired', 'key_disabled'].includes(record.reason) ? record.reason : record.code,
         message: record.msg ?? record.error_description ?? record.message,
     };
 }
@@ -53,6 +55,8 @@ function text(value) {
  */
 function categorize(status, code, mode, mcpLimits) {
     const lower = code.toLowerCase();
+    if (status === 429 && lower === 'wallet_cooldown')
+        return 'wallet_cooldown';
     if (ACCOUNT_CODES.has(lower))
         return 'account_balance_insufficient';
     if (KEY_QUOTA_CODES.has(lower))
@@ -74,6 +78,8 @@ function categorize(status, code, mode, mcpLimits) {
         return mode === 'signed_in' ? 'mcp_key_expired' : 'key_expired';
     if (lower === 'key_model_not_allowed')
         return 'model_not_allowed';
+    if (lower === 'billing_key_changed')
+        return 'billing_key_changed';
     if (lower === 'idempotency_conflict')
         return 'idempotency_conflict';
     if (lower === 'paid_outcome_unknown')
@@ -104,7 +110,7 @@ function categorize(status, code, mode, mcpLimits) {
         return 'server_error';
     switch (status) {
         case 401: return 'unauthorized';
-        case 402: return 'account_balance_insufficient';
+        case 402: return 'payment_unverified';
         case 403: return 'forbidden';
         case 404: return 'not_found';
         case 413: return 'request_too_large';
@@ -203,6 +209,10 @@ function nextStep(category, info, mode) {
     const balance = credits(details.account_balance_credits);
     const zone = text(details.reset_timezone);
     switch (category) {
+        case 'payment_unverified':
+            return `Check the original tasks and charges with the same EvoLink account at ${action}. Do not automatically retry.`;
+        case 'wallet_cooldown':
+            return sentences(`Check your account balance and add credits at ${action}.`, info.retry_after_seconds ? `The reported cooldown is ${info.retry_after_seconds} seconds.` : undefined, 'Recheck the balance before continuing. Do not retry automatically.');
         case 'account_balance_insufficient':
             return sentences(balance && `Balance: ${balance}.`, needed && `This request needs about ${needed}.`, `Ask the user to top up at ${action ?? trackedLink(TOP_UP_URL, 'top_up')}, then retry.`);
         case 'mcp_limit_reached':
@@ -222,19 +232,21 @@ function nextStep(category, info, mode) {
         }
         case 'key_quota_exhausted': {
             const name = text(details.key_name);
-            return sentences(limitFigures(details, name ? `Limit of API key "${name}"` : 'API key limit'), needed && `This request needs about ${needed}.`, balance && `Account balance: ${balance} (not the problem).`, `Raise this API key's limit at ${action ?? trackedLink(API_KEYS_URL, 'api_keys')}, or use another key.`);
+            return sentences(limitFigures(details, name ? `Limit of API key "${name}"` : 'API key limit'), needed && `This request needs about ${needed}.`, balance && `Account balance: ${balance} (not the problem).`, `Raise this API key's limit at ${action ?? trackedLink(API_KEYS_URL, 'api_keys')}.`);
         }
         case 'key_daily_quota_exhausted':
             return `It resets automatically at midnight${zone ? ` (${zone})` : ''}; to continue today, raise this API key's daily limit at ${action ?? trackedLink(API_KEYS_URL, 'api_keys')}.`;
         case 'key_disabled':
-            return `This API key is disabled. Enable it at ${action ?? trackedLink(API_KEYS_URL, 'api_keys')} or use another key.`;
+            return `This API key is disabled. Enable it at ${action ?? trackedLink(API_KEYS_URL, 'api_keys')}.`;
         case 'key_expired':
-            return `This API key has expired. Extend it at ${action ?? trackedLink(API_KEYS_URL, 'api_keys')} or use another key.`;
+            return `This API key has expired. Extend it at ${action ?? trackedLink(API_KEYS_URL, 'api_keys')}.`;
         case 'model_not_allowed': {
             const allowed = Array.isArray(details.allowed_models) ? details.allowed_models.slice(0, 20).join(', ') : '';
             return `This key may not use this model.${allowed ? ` Allowed models: ${allowed}.` : ''} Pick an allowed model, or change the key's model list at ${action ?? trackedLink(API_KEYS_URL, 'api_keys')}.`;
         }
         case 'unauthorized':
+            if (currentRequestCredentials()?.linkCampaign === 'cli')
+                return 'Sign in again with evolink auth login and check the original tasks before continuing.';
             if (mode === 'signed_in')
                 return 'The EvoLink connection was rejected. Ask the user to reconnect EvoLink in this client.';
             return mode === 'api_key'
@@ -254,8 +266,10 @@ function nextStep(category, info, mode) {
             return 'EvoLink is temporarily unavailable. Check the original task or request ID before retrying a paid submission.';
         case 'model_unavailable':
             return 'The model is temporarily unavailable. Retry in a minute, or pick another model with search_models.';
+        case 'billing_key_changed':
+            return 'Check the original tasks. Estimate only confirmed missing inputs and obtain approval for a new batch with the current billing key.';
         case 'idempotency_conflict':
-            return 'This client_request_id was already used for a different request. Recover the original request first. A different generation requires a new estimate and explicit user approval; it is a separately paid task.';
+            return 'This client_request_id was already used for a different request. Recover the original request first. Check list_tasks. Never retry changed inputs under an old ID or silently replace the ID. A different generation requires a new estimate and explicit user approval; it is a separately paid task.';
         case 'outcome_unknown':
             return 'The earlier submission with this client_request_id is still being processed or its outcome is unknown. Do not submit it again with a new id: wait a minute and retry with the same client_request_id, or look it up with list_tasks.';
         case 'request_too_large':
@@ -287,8 +301,8 @@ export function runGrantAdmissionRejected(status, code) {
 export function classifyGatewayError(status, body, retryAfterMs, headerRequestId) {
     const error = envelope(body);
     const rawCode = text(error.code)?.toLowerCase();
-    const knownCodes = new Set([...ACCOUNT_CODES, ...KEY_QUOTA_CODES, ...KEY_DAILY_CODES, ...CONTENT_CODES, ...UNAVAILABLE_CODES, ...CONNECTION_ENDED_CODES, ...SERVICE_CODES,
-        'mcp_paused', 'mcp_key_expired', 'mcp_channel_disabled', 'key_disabled', 'key_expired', 'key_model_not_allowed', 'idempotency_conflict', 'paid_outcome_unknown', 'agent_session_unavailable', 'mcp_connection_create_failed', 'mcp_token_invalid', 'user_disabled', 'invalid_workflow', 'upload_token_rate_limited', 'upload_token_unavailable', 'service_unavailable', 'invalid_token', 'internal_error', 'invalid_parameters', 'invalid_parameter', 'invalid_media_url', 'invalid_request', 'unsupported_parameters', 'estimate_unsupported', 'pricing_policy_not_found', 'pricing_unavailable', 'model_access_denied', 'ip_restricted']);
+    const knownCodes = new Set(['wallet_cooldown', ...ACCOUNT_CODES, ...KEY_QUOTA_CODES, ...KEY_DAILY_CODES, ...CONTENT_CODES, ...UNAVAILABLE_CODES, ...CONNECTION_ENDED_CODES, ...SERVICE_CODES,
+        'mcp_paused', 'mcp_key_expired', 'mcp_channel_disabled', 'key_disabled', 'key_expired', 'key_model_not_allowed', 'billing_key_changed', 'idempotency_conflict', 'paid_outcome_unknown', 'agent_session_unavailable', 'mcp_connection_create_failed', 'mcp_token_invalid', 'user_disabled', 'invalid_workflow', 'upload_token_rate_limited', 'upload_token_unavailable', 'service_unavailable', 'invalid_token', 'internal_error', 'invalid_parameters', 'invalid_parameter', 'invalid_media_url', 'invalid_request', 'unsupported_parameters', 'estimate_unsupported', 'pricing_policy_not_found', 'pricing_unavailable', 'model_access_denied', 'ip_restricted']);
     const code = rawCode && (knownCodes.has(rawCode) || runGrantAdmissionRejected(status, rawCode)) ? rawCode : undefined;
     const mode = currentCredentialMode();
     const mcpScope = text(error.limit_scope)?.toLowerCase() === 'mcp';
@@ -301,6 +315,8 @@ export function classifyGatewayError(status, body, retryAfterMs, headerRequestId
         unauthorized: 'EvoLink could not authenticate this request.',
         forbidden: 'Access to this resource is denied.',
         not_found: 'The requested resource was not found.',
+        payment_unverified: 'EvoLink could not verify which payment limit applies.',
+        wallet_cooldown: 'Generation is paused after repeated requests with insufficient account credits.',
         rate_limited: 'The request rate limit was reached.',
         request_too_large: 'The request exceeds the allowed size.',
         model_unavailable: 'The requested model is temporarily unavailable.',
@@ -356,14 +372,23 @@ export function classifyGatewayError(status, body, retryAfterMs, headerRequestId
                 .filter(value => publicNumber(value) !== undefined || publicLabel(value) !== undefined);
     }
     let actionUrl;
-    if (category === 'account_balance_insufficient') {
-        actionUrl = trackedLink(siteUrl(text(error.action_url), TOP_UP_URL), 'top_up');
+    if (category === 'payment_unverified') {
+        actionUrl = DASHBOARD_URL;
+    }
+    else if (category === 'account_balance_insufficient' || category === 'wallet_cooldown') {
+        actionUrl = trackedLink(category === 'wallet_cooldown' ? TOP_UP_URL : siteUrl(text(error.action_url), TOP_UP_URL), 'top_up');
     }
     else if (MCP_LIMIT_CATEGORIES.has(category)) {
         actionUrl = trackedLink(siteUrl(text(error.action_url), MCP_CONSOLE_URL), 'api_keys');
     }
     else if (KEY_CATEGORIES.has(category)) {
         actionUrl = trackedLink(siteUrl(text(error.action_url), API_KEYS_URL), 'api_keys');
+    }
+    // The gateway serializes key_id as a decimal string. Apply the same checks as for an action URL.
+    if ((MCP_LIMIT_CATEGORIES.has(category) || KEY_CATEGORIES.has(category))
+        && (typeof error.key_id === 'number' || typeof error.key_id === 'string')
+        && /^[1-9]\d{0,15}$/.test(String(error.key_id)) && Number.isSafeInteger(Number(error.key_id))) {
+        actionUrl = trackedLink(`${API_KEYS_URL}?key=${error.key_id}`, 'api_keys');
     }
     const headline = headlineFor(category);
     const info = {

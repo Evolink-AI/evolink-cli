@@ -144,7 +144,7 @@ Ctrl-C stops local waiting; submitted tasks continue on EvoLink.
 const NO_UPDATE_NOTICE = new Set(['setup', 'doctor', 'auth login', 'auth status']);
 
 const OPTIONS = Object.fromEntries(['server', 'api-url', 'files-url', 'previous-task', 'query', 'type', 'limit', 'model', 'modality', 'view', 'product-id', 'operation', 'lifecycle', 'input', 'input-file', 'inputs-file', 'prompt', 'media-seconds',
-  'pricing-source', 'pricing-parameters', 'refresh-quote', 'max-cost-usd', 'quote', 'timeout', 'status', 'since', 'until', 'page', 'ids', 'references', 'max-pages', 'output', 'output-dir', 'template', 'index', 'upload-path', 'agent',
+  'pricing-source', 'pricing-parameters', 'refresh-quote', 'max-cost-usd', 'approve-total-usd', 'quote', 'timeout', 'status', 'since', 'until', 'page', 'ids', 'references', 'max-pages', 'output', 'output-dir', 'template', 'index', 'upload-path', 'agent',
   'ad', 'mode', 'versions', 'language', 'selling-points', 'recipient', 'end-card-line1', 'end-card-line2', 'hook-style', 'keep-from', 'keep-to',
   'reference', 'product', 'character', 'resolution', 'locale', 'after', 'section', 'run', 'seconds', 'keyframes', 'quality', 'aspect-ratio', 'creator-images', 'step', 'purpose', 'target-file', 'attempt'].map(k => [k, { type: 'string' }]));
 OPTIONS.photo = { type: 'string', multiple: true };
@@ -169,7 +169,7 @@ export function validateCommand(args, options) {
     usage: [1, 'since', 'until', 'type', 'model', 'max-pages'],
     estimate: [1, 'run', 'step', 'model', 'input', 'input-file', 'inputs-file', 'prompt', 'media-seconds', 'max-cost-usd', 'pricing-source', 'pricing-parameters', 'refresh-quote'],
     ...Object.fromEntries(['image', 'video', 'audio'].map(type => [`generate ${type}`, [2, 'quote', 'confirm', 'wait', 'timeout',
-      'skip-estimate', 'run', 'step', 'model', 'input', 'input-file', 'inputs-file', 'prompt', 'media-seconds', 'pricing-parameters', 'max-cost-usd']])),
+      'skip-estimate', 'approve-total-usd', 'run', 'step', 'model', 'input', 'input-file', 'inputs-file', 'prompt', 'media-seconds', 'pricing-parameters', 'max-cost-usd']])),
     'tasks get': [3], 'tasks wait': [3, 'timeout'], 'tasks batch': [2, 'ids'], 'tasks list': [2, 'type', 'status', 'since', 'until', 'model', 'page', 'limit'], 'tasks resume': [2, 'quote'],
     upload: [2, 'upload-path'], 'uploads get': [3], download: [2, 'output', 'index', 'all', 'output-dir', 'template', 'resume'],
     'skills install': [2, 'agent', 'replace-modified'], 'skills status': [2, 'agent'], doctor: [1, 'agent'],
@@ -201,7 +201,7 @@ export function validateCommand(args, options) {
   if (command === 'docs') requireThat(options.query?.trim(), 'missing_query', 'Pass --query with model reference keywords.');
   if (command === 'generate') {
     if (options['skip-estimate']) {
-      requireThat(options.quote === undefined && !options.confirm, 'invalid_option',
+      requireThat(options.quote === undefined && options['approve-total-usd'] === undefined && !options.confirm, 'invalid_option',
         '--skip-estimate submits without a quote, only when the user explicitly said not to estimate or confirm; --quote and --confirm are for an approved quote.');
       requireThat(!(options.wait && options['inputs-file']), 'invalid_option', BATCH_WAIT);
     } else {
@@ -347,7 +347,7 @@ export async function dispatch(positionals, options, { state, server, credential
     else {
       requireThat(options.quote, 'missing_quote', 'Run estimate and obtain user approval before generation. Use --skip-estimate only when the user explicitly said not to estimate or confirm.');
       if (options.wait) requireThat(!Array.isArray((await state.read('quotes', options.quote))?.args?.inputs), 'invalid_option', BATCH_WAIT);
-      result = await media.generate(action, options.quote, { confirmed: options.confirm });
+      result = await media.generate(action, options.quote, { confirmed: options.confirm, approvedTotal: number(options['approve-total-usd'], 'approve-total-usd', Number.MIN_VALUE, 10000) });
     }
     if (options.wait && result.task_id && result.status !== 'completed') {
       const task = await media.wait(result.task_id, { timeout: number(options.timeout, 'timeout', 1, 86400, true) || 1800, signal, progress, budget });

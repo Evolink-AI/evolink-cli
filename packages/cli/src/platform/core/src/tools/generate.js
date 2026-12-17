@@ -1,13 +1,14 @@
 // Copyright 2024 EvoLink AI. SPDX-License-Identifier: Apache-2.0
 // Generated from Evolink-AI/evolink-mcp; adapted for direct REST operations. See platform/LICENSE and platform/NOTICE.
 import { z } from 'zod';
+import { isReceiptReplay } from '../services/batch-budget.js';
 import { submitTask } from '../services/api-client.js';
-import { BATCH_REQUEST_ID_MAX, BATCH_SUBMIT_CONCURRENCY, MAX_BATCH_ITEMS, batchTotal, checkBatchApproval, keptRefusal, keyConflict, refusedBeforeRunning, submitBatch } from '../services/batch-generation.js';
+import { BATCH_REQUEST_ID_MAX, BATCH_SUBMIT_CONCURRENCY, MAX_BATCH_ITEMS, batchTotal, checkBatchApproval, allAttemptsRefused, keptRefusal, keyConflict, refusedBeforeRunning, submitBatch, summaryText, limitAction, requiresIdentityCheck } from '../services/batch-generation.js';
 import { aliasResolution, resolveModel, suggestModels } from '../services/model-catalog.js';
 import { formatIssues, validateInput } from '../services/param-validator.js';
 import { formatEstimateRange } from '../services/pricing-client.js';
 import { ApprovedAccountQuote, QuoteParameters, QuoteError, quoteErrorAt, quoteErrorFields } from '../services/pricing-quote-client.js';
-import { ApprovedRulesEstimate, REFERENCE_BUDGET_FACTOR, accountPricingStatus, accountRulesAccess, amountsForUC, calculateRulesEstimate, createRulesEstimate, checkRulesApproval, readPricingRulesFor, referenceAllowance, referenceBudgetExceeded, rulesBudgetExceeded } from '../services/pricing-rules-estimate.js';
+import { ApprovedRulesEstimate, approvalExpired, REFERENCE_BUDGET_FACTOR, accountFallbackNote, accountPricingStatus, accountRulesAccess, amountsForUC, calculateRulesEstimate, createRulesEstimate, checkRulesApproval, readPricingRulesFor, referenceAllowance, referenceBudgetExceeded, rulesBudgetExceeded } from '../services/pricing-rules-estimate.js';
 import { PricingRulesError } from '../services/pricing-rules-client.js';
 import { isOmniTokenModel } from '../services/omni-tokens.js';
 import { isQwenTTSModel, qwenTTSInput } from '../services/qwen-tts-tokens.js';
@@ -45,7 +46,7 @@ function description(kind) {
         'Find models with search_models and their parameters with get_model; pass the parameters in input.',
         AFTER[kind],
         'Never call this again to check progress or to "retry" a running task: each call creates and charges a new task.',
-        'After a network error or timeout, reuse the same client_request_id to retry without being charged twice.',
+        'For a paused batch, keep the client_request_id. Check unknown outcomes first.',
         RESULT_DELIVERY_GUIDANCE,
     ].join(' ');
 }
@@ -71,9 +72,11 @@ function inputSchema(kind) {
             .describe('Model parameters exactly as listed by get_model, e.g. {"prompt":"…","quality":"1080p"}. Do not put model or callback_url here.'),
         // The leading max() lets zod stop at an oversized array instead of checking every element.
         inputs: z.array(z.record(z.string(), z.unknown())).max(MAX_BATCH_ITEMS).min(1).optional()
-            .describe(`Several tasks of this model at once (1–${MAX_BATCH_ITEMS}), each item like input. One pricing_quote from estimate_cost with the same inputs, in the same order, approves the whole batch; every item is submitted right away (up to ${BATCH_SUBMIT_CONCURRENCY} at a time) and the result lists each item's task_id or error. Collect the results with list_tasks (task_ids). To finish a batch, call again with the same client_request_id and exactly the same inputs within 24 hours of its first submission: the items the result lists to finish (not submitted, or refused and since fixed) are then submitted, and accepted items return their original tasks without a new charge. Within those 24 hours, never resubmit accepted, not-submitted or unknown-outcome items under a new client_request_id: that creates and charges new tasks. Past them, check list_tasks and submit only the items that did not go through, as a new batch with a new client_request_id. media_seconds and pricing_parameters apply to every item. Pass input or inputs, not both.`),
+            .describe(`Several tasks of this model at once (1–${MAX_BATCH_ITEMS}), each item like input. One pricing_quote from estimate_cost with the same inputs, in the same order, approves the whole batch; submit the affordable prefix (up to ${BATCH_SUBMIT_CONCURRENCY} at a time). Collect existing tasks with list_tasks. Only after the user asks to continue, use resume_batch=true with the original client_request_id, approval, budget and inputs in order within 23 hours. Never create a new ID for an unverified task. media_seconds and pricing_parameters apply to every item. Pass input or inputs, not both.`),
+        new_batch: z.boolean().optional().describe('Use only for a genuinely new custom batch or to confirm the exact replacement ID and quote after explicit approval. Never change IDs to recover a batch.'),
+        resume_batch: z.boolean().optional().describe('Continue the original batch only after the user requests it. Requires the original client_request_id and inputs.'),
         client_request_id: z.string().regex(CLIENT_REQUEST_ID_PATTERN).optional()
-            .describe(`Optional idempotency key (16–96 characters: letters, digits, . _ -; with inputs at most ${BATCH_REQUEST_ID_MAX}, since each item adds .NN). Reuse the same value only to retry the same request after a network error or timeout, or to finish a batch with exactly the same inputs, within 24 hours of the first submission.`),
+            .describe(`Normally omit this optional idempotency key. Never reuse an ID after changing inputs (16–96 characters: letters, digits, . _ -; with inputs at most ${BATCH_REQUEST_ID_MAX}, since each item adds .NN). Reuse the same value only to retry the same request after a network error or timeout, or to finish a batch with exactly the same inputs, within 23 hours of the first submission.`),
         max_cost_usd: z.number().positive().max(10_000).optional()
             .describe(`Compatibility option for a budget explicitly specified by the user. Compare the submission estimate against that budget; never derive this value from the estimate. This does not limit the final charge. Refuses when the estimate is incomplete or exceeds the budget; a token-billed reference price must fit ${REFERENCE_BUDGET_FACTOR} times over. With inputs it applies to the batch total.`),
         account_quote: ApprovedAccountQuote.optional().describe('Legacy approval. Refresh with estimate_cost and obtain user approval before using the new pricing rules.'),
@@ -252,6 +255,19 @@ async function generateMedia(config, kind, args, extra, viaWorkflow = false) {
     if (unavailable)
         return failure(`${unavailable} Nothing was submitted or charged.`, {
             error: { category: 'unauthorized' }, charged: 'no',
+        });
+    const offerId = args.pricing_quote?.request_hash;
+    if (offerId?.startsWith('remaining_') || /^remaining_[0-9a-f]{32}$/.test(args.client_request_id ?? '')) {
+        if (!args.inputs || !offerId || offerId !== args.client_request_id || args.skip_estimate)
+            return failure('Use the exact replacement quote, ID and missing inputs. Do not skip the estimate or change IDs.', {
+                error: { category: 'batch_check_required' }, charged: 'no', submitted_this_call: 0
+            });
+    }
+    if (args.new_batch && (!args.inputs || !args.client_request_id || args.resume_batch))
+        return failure('new_batch requires a fresh custom ID, inputs and no continuation.', { error: { category: 'invalid_request' }, charged: 'no' });
+    if (args.resume_batch && (!args.inputs || !args.client_request_id))
+        return failure('A continuation needs the original inputs and client_request_id. Check the original tasks.', {
+            error: { category: 'batch_check_required' }, charged: 'no'
         });
     if (args.inputs !== undefined)
         return generateBatch(config, kind, args, extra, startedMono, viaWorkflow);
@@ -486,7 +502,7 @@ const itemList = (indexes) => indexes.map(index => `inputs[${index}]`).join(', '
  * with the same client_request_id, unless the gateway keeps it for the key. An item whose key was used for a different
  * input is refused: the same call would conflict again.
  */
-function itemReport(submission, cancelled) {
+function itemReport(submission, cancelled, paused) {
     const index = submission.index, at = `inputs[${index}]`, base = { index, client_request_id: submission.requestId };
     const task = submission.receipt;
     if (task) {
@@ -498,10 +514,14 @@ function itemReport(submission, cancelled) {
                 ...(typeof reserved === 'number' ? { reserved_credits: reserved, reserved_usd: usdOf(reserved) } : {}),
                 ...(task.api_task ? { api_task: task.api_task } : {}) } };
     }
+    if (submission.uncertain)
+        return { index, state: 'outcome_unknown', finishable: false,
+            line: `- ${at}: outcome unknown. Check the original request. It has not been resent.`,
+            structured: { ...base, submission_state: 'outcome_unknown', charged: 'unknown', retryable: false } };
     if (!submission.started) {
         return { index, state: 'not_submitted', finishable: true,
-            line: `- ${at}: not submitted (${cancelled ? 'the call was cancelled' : 'the batch ran out of time'}). Nothing was charged for it.`,
-            structured: { ...base, submission_state: 'not_submitted', charged: 'no', finishable: true, reason: cancelled ? 'cancelled' : 'deadline', retryable: true } };
+            line: `- ${at}: not submitted (${paused ? 'batch paused' : cancelled ? 'the call was cancelled' : 'the batch ran out of time'}). Nothing was charged for it.`,
+            structured: { ...base, submission_state: 'not_submitted', charged: 'no', finishable: true, reason: paused ? 'batch_paused' : cancelled ? 'cancelled' : 'deadline', retryable: !paused } };
     }
     const failed = errorResult(submission.error, { paid: true, clientRequestId: submission.requestId, phase: 'submit_started' })
         .structuredContent;
@@ -512,14 +532,14 @@ function itemReport(submission, cancelled) {
     const refused = refusedBeforeRunning(submission);
     if (refused && keyConflict(submission)) {
         return { index, state: 'rejected', finishable: false, conflict: true, error: info,
-            line: `- ${at}: refused (idempotency_conflict, HTTP 409): ${at} differs from what this client_request_id submitted earlier. Pass exactly the same inputs to finish the batch; a different input is a new task that needs a new estimate, approval and client_request_id. Nothing was charged for it.${apiErrorLine}`,
+            line: `- ${at}: refused (idempotency_conflict, HTTP 409): ${at} differs from what this client_request_id submitted earlier. Check the original request first. Never change the ID to bypass a conflict. A different task needs a new estimate and approval. No new charge was made for this refusal.${apiErrorLine}`,
             structured: { ...base, submission_state: 'rejected', charged: 'no', finishable: false,
                 error: { category: 'idempotency_conflict', code: 'idempotency_conflict', status: 409,
                     message: `${at} differs from what this client_request_id submitted earlier.`, retryable: false },
                 ...(apiError ? { api_error: apiError } : {}) } };
     }
     const state = refused || failed.submission_state === 'not_submitted' ? 'not_submitted'
-        : failed.submission_state === 'rejected' ? 'rejected' : 'outcome_unknown';
+        : failed.submission_state === 'rejected' && allAttemptsRefused(submission) ? 'rejected' : 'outcome_unknown';
     const kept = state === 'rejected' && keptRefusal(info.code);
     const finishable = state === 'not_submitted' || state === 'rejected' && !kept;
     const label = `${info.category}${info.code ? `, ${info.code}` : ''}${info.status ? `, HTTP ${info.status}` : ''}`;
@@ -529,7 +549,7 @@ function itemReport(submission, cancelled) {
             ? ' The gateway keeps this refusal for this client_request_id for 24 hours: once it is fixed, submit this input separately, as a new task with a new estimate, approval and client_request_id.' : ''}${apiErrorLine}`,
         structured: { ...base, submission_state: state, charged: state === 'outcome_unknown' ? 'unknown' : 'no', ...(state === 'outcome_unknown' ? {} : { finishable }),
             error: { category: info.category, ...(info.code ? { code: info.code } : {}), ...(info.status ? { status: info.status } : {}), message: info.message,
-                retryable: state === 'not_submitted' || (info.retryable && !kept), ...(info.retry_after_seconds !== undefined ? { retry_after_seconds: info.retry_after_seconds } : {}),
+                retryable: state !== 'outcome_unknown' && (state === 'not_submitted' || (info.retryable && !kept)), ...(info.retry_after_seconds !== undefined ? { retry_after_seconds: info.retry_after_seconds } : {}),
                 ...(info.request_id ? { request_id: info.request_id } : {}) }, ...(apiError ? { api_error: apiError } : {}) } };
 }
 /**
@@ -537,6 +557,8 @@ function itemReport(submission, cancelled) {
  * skip_estimate) covers them all and max_cost_usd the total; then the items are submitted together (submitBatch).
  */
 async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow = false) {
+    const journal = currentRequestCredentials()?.batchJournal;
+    const recovering = args.resume_batch === true || journal?.resume === true;
     const name = `generate_${kind}`, inputs = args.inputs, count = inputs.length, batch = { items: count };
     const refuse = (param, text) => failure(`${text} Nothing was submitted or charged.`, { error: { category: 'invalid_request', param }, charged: 'no', batch });
     if (args.input !== undefined)
@@ -563,6 +585,7 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
         const skipEstimate = args.skip_estimate === true;
         if (args.account_quote && !skipEstimate)
             throw new QuoteError('quote_refresh_required', 'Refresh the legacy account estimate with estimate_cost and obtain user approval.');
+        const receiptOnly = !recovering && !!args.client_request_id && isReceiptReplay(args.client_request_id);
         // One read of the rules prices every input. skip_estimate sets aside a price that cannot be computed, batch-wide
         // (unreadable rules) or for single inputs; anything else stops the whole batch.
         let batchSkipped;
@@ -571,15 +594,17 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
         let rulesFallback;
         // The prices are checked against what this account is billed, read again right before submitting.
         const account = accountRulesAccess(config);
-        try {
-            const read = await readPricingRulesFor(entry, { purpose: 'generation', signal: extra.signal, account });
-            rules = read.body;
-            rulesFallback = read.accountFallback;
-        }
-        catch (error) {
-            batchSkipped = skipEstimate && !extra.signal.aborted ? unpriced(error) : undefined;
-            if (!batchSkipped)
-                throw error;
+        if (!receiptOnly) {
+            try {
+                const read = await readPricingRulesFor(entry, { purpose: 'generation', signal: extra.signal, account });
+                rules = read.body;
+                rulesFallback = read.accountFallback;
+            }
+            catch (error) {
+                batchSkipped = skipEstimate && !extra.signal.aborted ? unpriced(error) : undefined;
+                if (!batchSkipped)
+                    throw error;
+            }
         }
         const priced = rules ? checked.map((item, index) => {
             try {
@@ -596,7 +621,9 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
         const total = estimates ? batchTotal(entry.id, estimates) : undefined;
         if (args.pricing_quote && total) {
             try {
-                checkBatchApproval(args.pricing_quote, total.approval, total.requestHashes);
+                // Replacement input identity is verified by the stored fingerprint before dispatch.
+                const quote = args.pricing_quote;
+                checkBatchApproval(quote.request_hash.startsWith('remaining_') ? { ...quote, request_hash: total.approval.request_hash } : quote, total.approval, total.requestHashes, recovering);
             }
             catch (error) {
                 if (!skipEstimate || !(error instanceof QuoteError))
@@ -608,7 +635,7 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
         const tokenBilled = total !== undefined && estimates.every(item => item.estimate.status === 'token_billed' && item.estimate.max_usd !== undefined
             && item.estimate.uncheckable_reason === undefined);
         const budgetRoom = tokenBilled ? referenceAllowance(total.amounts.uc) : undefined;
-        if (args.max_cost_usd !== undefined) {
+        if (!receiptOnly && args.max_cost_usd !== undefined) {
             // skip_estimate sets aside the estimate, never the user's own budget.
             if (!total || !estimates) {
                 const first = itemSkipped.findIndex(Boolean);
@@ -623,12 +650,12 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
                     error: { category: 'invalid_request', param: 'max_cost_usd' }, estimate: total.estimate, charged: 'no', batch
                 });
             }
-            if (budgetRoom && referenceBudgetExceeded(total.amounts.uc, args.max_cost_usd)) {
+            if (!recovering && budgetRoom && referenceBudgetExceeded(total.amounts.uc, args.max_cost_usd)) {
                 return failure(`The reference price of the batch, ${rangeText(total.estimate)}, is billed by actual token usage, and ${REFERENCE_BUDGET_FACTOR} times it ($${budgetRoom.usd}, ${budgetRoom.credits} credits) is above max_cost_usd $${args.max_cost_usd}. Nothing was submitted or charged. Use fewer inputs, or lower the ${lowerReference(entry.id)}, or ask the user to raise the cap.`, {
                     error: { category: 'invalid_request', param: 'max_cost_usd' }, estimate: total.estimate, budget_check: { factor: REFERENCE_BUDGET_FACTOR, amounts: budgetRoom }, charged: 'no', batch
                 });
             }
-            if (!budgetRoom && rulesBudgetExceeded(total.amounts.uc, args.max_cost_usd)) {
+            if (!recovering && !budgetRoom && rulesBudgetExceeded(total.amounts.uc, args.max_cost_usd)) {
                 return failure(`The estimated cost of the batch, ${rangeText(total.estimate)}, is above max_cost_usd $${formatUsd(args.max_cost_usd)}. Nothing was submitted or charged. Use fewer inputs, or lower the duration, count or quality, or ask the user to raise the cap.`, {
                     error: { category: 'invalid_request', param: 'max_cost_usd' }, estimate: total.estimate, charged: 'no', batch
                 });
@@ -649,22 +676,118 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
         }
         const someItemsSkipped = itemSkipped.some(Boolean);
         // An approved batch pricing_quote that still matches means nothing was skipped.
-        const skippedBatch = skipEstimate && !(args.pricing_quote && total && !batchSkipped && !someItemsSkipped);
+        const skippedBatch = !receiptOnly && skipEstimate && !(args.pricing_quote && total && !batchSkipped && !someItemsSkipped);
         const skipReasons = batchSkipped ? batchSkipped.reason : someItemsSkipped
             ? [...new Set(itemSkipped.flatMap(item => item ? [item.reason] : []))].sort().join(',') : 'none';
         batchId = args.client_request_id ?? newRunId();
         const token = extra._meta?.progressToken;
-        const submissions = await submitBatch(config, { path: entry.spec?.path ?? PATHS[kind], bodies: checked.map(item => ({ ...item.effectiveInput, model: entry.id })),
+        let pausedMessage;
+        const dispatch = await submitBatch(config, { path: entry.spec?.path ?? PATHS[kind], bodies: checked.map(item => ({ ...item.effectiveInput, model: entry.id })),
             workflow: args.workflow, batchId, tool: name, startedMono, signal: extra.signal,
-            onSubmitted: done => {
+            approval: [args.max_cost_usd, args.pricing_quote, args.skip_estimate, args.media_seconds, args.pricing_parameters],
+            resume: recovering,
+            create: !receiptOnly && (!args.client_request_id || (args.new_batch === true && !/^(run|remaining)_[0-9a-f]{32}$/.test(args.client_request_id))),
+            confirmReplacement: args.new_batch === true && !!args.pricing_quote,
+            replacement: estimates ? indices => {
+                const next = batchTotal(entry.id, indices.map(i => estimates[i]));
+                if (next.status === 'needs_input')
+                    return;
+                return { quote: next.approval, metered: next.status === 'token_billed', approval: [args.max_cost_usd, next.approval, undefined, args.media_seconds, args.pricing_parameters] };
+            } : undefined,
+            authorization: {
+                recovering,
+                approved: args.pricing_quote && !batchSkipped ? args.pricing_quote.total_uc : undefined,
+                expired: recovering && !!args.pricing_quote && approvalExpired(args.pricing_quote),
+                cap: args.max_cost_usd, metered: tokenBilled,
+            },
+            variablePrices: priced.some(item => item?.estimate.status === 'token_billed'),
+            prices: inputs.map((_, i) => {
+                const item = priced[i];
+                if (!item || !['estimated', 'token_billed'].includes(item.estimate.status) || itemSkipped[i])
+                    return undefined;
+                const uc = Math.ceil(Number(item.amounts.uc));
+                return Number.isSafeInteger(uc) && uc >= 0 ? uc : undefined;
+            }),
+            onPause: (reason, accepted, processed, unsent) => {
+                pausedMessage = `Batch paused. ${unsent} unsent. ID ${batchId}. ${reason.message} Check all receipts before continuing.`;
                 if (token !== undefined)
                     void extra.sendNotification({ method: 'notifications/progress',
-                        params: { progressToken: token, progress: done, total: count, message: `Submitted ${done} of ${count}` } }).catch(() => undefined);
+                        params: { progressToken: token, progress: processed, total: count, message: `${pausedMessage} ${accepted} accepted so far.` } }).catch(() => undefined);
+            },
+            onSubmitted: (done, accepted) => {
+                const message = pausedMessage ? `${pausedMessage} ${accepted} accepted so far.` : `Processed ${done} of ${count}`;
+                if (token !== undefined)
+                    void extra.sendNotification({ method: 'notifications/progress',
+                        params: { progressToken: token, progress: done, total: count, message } }).catch(() => undefined);
             } });
-        const reports = submissions.map(item => itemReport(item, extra.signal.aborted));
+        const summary = dispatch.summary;
+        const overview = summaryText(summary);
+        if ('blocked' in dispatch) {
+            const existing = dispatch.existing;
+            if (dispatch.waitingForBalance || existing?.status === 'not_submitted') {
+                const id = existing?.client_request_id ?? batchId;
+                const step = `Nothing was sent for this replacement. After balance checks recover and the user asks to continue, use the saved replacement inputs, quote, budget and client_request_id ${id} with resume_batch=true. Omit new_batch. This can spend credits.`;
+                return failure(step, {
+                    ...(summary ? { batch_summary: summary } : {}),
+                    ...(existing ? { replacement_status: existing, task_ids: dispatch.taskIds } : { submission_state: 'not_submitted', charged: 'no' }),
+                    error: { category: 'batch_check_required', message: step }, next_step: step, client_request_id: batchId,
+                    submitted_this_call: 0, resume_allowed: false, requires_confirmation: false,
+                });
+            }
+            if (existing) {
+                const action = existing.status === 'started' ? limitAction(summary?.current_pause_reason) : undefined;
+                const step = action ? action.message + ' After the user asks to continue, use only the saved replacement and original inputs.'
+                    : existing.status === 'refused' ? 'Check the refused inputs and original receipts. Do not submit this replacement again.'
+                        : existing.status === 'submitted' ? 'Collect the replacement receipts with list_tasks. Do not submit again.'
+                            : 'Check the current replacement receipts and unknown items before continuing that replacement. Do not approve the original offer again.';
+                return failure(`Replacement ${existing.client_request_id} already started. No new requests were sent. ${overview} ${step}`, {
+                    batch_summary: summary, action_url: action?.action_url, remaining_indices: summary?.remaining_indices.slice(),
+                    client_request_id: batchId, task_ids: dispatch.taskIds, unknown_indices: dispatch.unknown, replacement_status: existing,
+                    error: { category: 'batch_check_required', message: step }, next_step: step, requires_confirmation: false,
+                    submitted_this_call: 0, resume_allowed: false, charged: 'unknown'
+                });
+            }
+            const offer = dispatch.replacement;
+            const budget = offer?.budget;
+            const fits = dispatch.blocked.reason === 'batch_budget_exceeded' && budget?.max_cost_usd !== undefined &&
+                !budget.increase_usd && !budget.history_unverified;
+            const stop = dispatch.blocked;
+            const reason = { ...(fits ? { ...dispatch.blocked, reason: 'replacement_ready',
+                    message: 'The current estimate fits the approved total. Review the remaining inputs and confirm the current replacement.' } : stop),
+                remaining_indices: (offer?.original_indices ?? summary?.remaining_indices)?.slice() };
+            const pricing = rules ? { pricing_scope: rules.meta.price_scope,
+                ...accountPricingStatus(account, rules.meta.price_scope, rulesFallback) } : {};
+            const priceNote = accountFallbackNote(rulesFallback) ?? (rules?.meta.price_scope === 'account'
+                ? 'This estimate uses your account prices.' : 'This estimate uses public default prices.');
+            const sourceNote = offer && rules && offer.pricing_quote.price_scope !== rules.meta.price_scope
+                ? ` The quote was issued using ${offer.pricing_quote.price_scope === 'account' ? 'account' : 'public default'} prices. The current check found the same amount. Keep the issued quote unchanged.` : '';
+            const lower = dispatch.decreased ? ' The cumulative estimate decreased. No increase is needed. Confirm the updated estimate.' : '';
+            const cap = budget?.max_cost_usd;
+            const instruction = budget?.increase_usd
+                ? `The original total limit is USD ${budget.max_cost_usd}. Ask the user to approve a new total of at least USD ${budget.minimum_total_usd} (USD ${budget.increase_usd} more). Supply that explicitly approved max_cost_usd. Adding credits alone is not consent.`
+                : budget?.history_unverified ? 'Earlier costs are unknown. Obtain explicit approval for this additional spend.' : cap === undefined
+                    ? 'Leave max_cost_usd unset.' : `Keep the approved cumulative limit: max_cost_usd=${Number(cap.toFixed(2)) === cap ? cap.toFixed(2) : cap}.`;
+            const refunds = budget?.unconfirmed_refunds
+                ? ' This estimate includes reservations for failed or cancelled tasks without verified refunds. Check charges before raising the limit.' : '';
+            const step = offer
+                ? budget?.confirmation_blocked
+                    ? 'The original total limit cannot be verified. Check earlier tasks and charges in the same account before any further submission.'
+                    : `${priceNote}${sourceNote}${lower} Review original indexes [${offer.original_indices.join(', ')}] only. Ask for approval of ${amountsForUC(offer.pricing_quote.total_uc).credits} credits. ${instruction}${refunds} Only after confirmation use new_batch=true, ID ${offer.client_request_id} and the replacement pricing_quote with these inputs in order. Omit skip_estimate and resume_batch.`
+                : reason.message;
+            return failure(`Batch paused. ID ${batchId}. ${reason.message} No new requests were sent. ${overview} ${offer ? step : ''} ${DASHBOARD_CHECK_GUIDANCE}`, {
+                ...(summary ? { batch_summary: summary } : {}),
+                ...(dispatch.taskIds ? { task_ids: dispatch.taskIds, unknown_indices: dispatch.unknown, remaining_indices: reason.remaining_indices?.slice() } : {}),
+                ...pricing,
+                ...(offer ? { replacement: { ...offer, requires_confirmation: !budget?.confirmation_blocked, new_batch: !budget?.confirmation_blocked } } : {}),
+                error: { category: reason.reason, message: reason.message }, paused: true, pause: reason, next_step: step,
+                action_url: reason.action_url, resume_allowed: false, submitted_this_call: 0, charged: 'unknown', submission_state: 'outcome_unknown', client_request_id: batchId,
+            });
+        }
+        const { submissions, pause } = dispatch;
+        const reports = submissions.map(item => itemReport(item, extra.signal.aborted, !!pause));
         const accepted = reports.filter(report => report.state === 'accepted');
         const tally = (state) => reports.filter(report => report.state === state).length;
-        // Only these can still be finished with this client_request_id; an unknown outcome is retried later or looked up.
+        // Unknown outcomes are reconciled separately and never queued for a retry.
         const finishing = reports.filter(report => report.finishable).map(report => report.index);
         const unknown = reports.filter(report => report.state === 'outcome_unknown').map(report => report.index);
         const counts = { items: count, accepted: accepted.length, replayed: accepted.filter(report => report.replayed).length,
@@ -675,10 +798,12 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
         const lines = [...(alias ? [alias.line] : []), `Submitted ${accepted.length} of ${count} input${count === 1 ? '' : 's'} to ${entry.id}.`];
         if (counts.replayed)
             lines.push(`${counts.replayed} of them had been submitted earlier with this client_request_id: the original task${counts.replayed === 1 ? ' was' : 's were'} returned without a new charge.`);
-        lines.push(...reports.map(report => report.line));
+        lines.push(...reports.map(report => dispatch.originalIndices
+            ? report.line.replace(`- inputs[${report.index}]`, `- Replacement inputs[${report.index}] (original index ${dispatch.originalIndices[report.index]})`)
+            : report.line));
         if (heldCredits > 0)
-            lines.push(`Reserved in total: ${money(heldCredits)} (each final charge is settled when its task finishes).`);
-        if (skippedBatch) {
+            lines.push(`${counts.replayed ? 'Reserved for new requests' : 'Reserved in total'}: ${money(heldCredits)} (each final charge is settled when its task finishes).`);
+        if (skippedBatch && accepted.length) {
             if (!batchSkipped && !someItemsSkipped)
                 lines.push('Submitted at the user\'s request without an approved estimate (skip_estimate).');
             else if (batchSkipped && QUOTE_REFUSALS.has(batchSkipped.reason))
@@ -711,14 +836,29 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
             lines.push(`Warning: ${warning}`);
         if (taskIds.length)
             lines.push(`Collect the results with list_tasks (task_ids: ${taskIds.join(', ')}); it is free and read-only.`);
-        if (finishing.length) {
+        if (dispatch.closed && summary) {
+            lines.length = 0;
+            lines.push('Original receipts only. Per-batch items describe the original submission. Use batch_summary for the current outcomes across replacements.');
+        }
+        if (overview)
+            lines.push(overview);
+        const canResume = !dispatch.closed && !requiresIdentityCheck(pause?.reason) && finishing.length > 0 && !reports.some(report => report.conflict || (report.state === 'rejected' && !report.finishable));
+        const nextStep = dispatch.closed ? 'This batch is closed. Check original receipts and use only the approved replacement for confirmed missing items.' : canResume
+            ? 'After resolving the issue, reply “Continue” to recheck and submit only the remaining requests. Keep the original credentials, budget and inputs.'
+            : 'Check the original tasks and charges before continuing. Do not resubmit unverified requests.';
+        const unsent = submissions.filter(s => !s.started && !s.receipt && !s.uncertain).length;
+        if (dispatch.closed && summary)
+            lines.push(nextStep);
+        else if (pause)
+            lines.unshift(`Batch paused. ${accepted.length} of ${count} accepted, ${unsent} unsent, ${counts.rejected + counts.not_submitted - unsent} refused, ${counts.outcome_unknown} unknown. ID ${batchId}. ${pause.message} ${nextStep}`);
+        if (finishing.length && canResume) {
             const fixFirst = reports.some(report => report.finishable && report.state === 'rejected');
-            lines.push(`To finish the batch, call ${name} again with client_request_id "${batchId}" and exactly the same inputs within 24 hours of its first submission${fixFirst ? ', after fixing what the refused inputs need' : ''}: ${itemList(finishing)} will then be submitted, and accepted items return their original tasks without a new charge.`);
+            lines.push(`To finish the batch, call ${name} again with client_request_id "${batchId}" and exactly the same inputs with resume_batch=true within 23 hours of its first submission${fixFirst ? ', after fixing what the refused inputs need' : ''}: ${itemList(finishing)} will be rechecked against the remaining budget. Keep the accepted task IDs.`);
         }
         if (unknown.length)
-            lines.push(`The outcome of ${itemList(unknown)} is unknown: retry later with the same client_request_id and inputs, or check list_tasks.`);
+            lines.push(`The outcome of ${itemList(unknown)} is unknown: check list_tasks and reconcile the original requests first. Do not retry automatically. Independent requests with sufficient budget can continue separately.`);
         if (accepted.length < count)
-            lines.push('Never resubmit accepted, not-submitted or unknown-outcome inputs under a new client_request_id: that creates and charges new tasks.');
+            lines.push('Never resubmit accepted, not-submitted or unknown-outcome inputs under a new client_request_id without verification. Use a replacement only for confirmed missing inputs after the original batch is closed and the user approves.');
         // Each distinct next step once, with the refused inputs it applies to.
         const steps = new Map();
         for (const report of reports) {
@@ -735,7 +875,14 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
             ...(alias ? { requested_model: alias.requested_model } : {}),
             type: kind,
             batch: { client_request_id: batchId, ...counts },
-            items: reports.map(report => report.structured),
+            ...(summary ? { batch_summary: summary } : {}),
+            ...(dispatch.closed && summary ? { remaining_indices: summary.remaining_indices.slice(), submitted_this_call: 0 } : {}),
+            ...(pause ? { paused: true, pause, next_step: nextStep, action_url: pause.action_url, resume_allowed: canResume,
+                not_sent: unsent,
+                ...(canResume ? { resume_batch: true } : {}) } : {}),
+            ...(!canResume && accepted.length < count ? { resume_allowed: false, next_step: nextStep } : {}),
+            items: reports.map(report => dispatch.originalIndices
+                ? { ...report.structured, original_index: dispatch.originalIndices[report.index] } : report.structured),
             task_ids: taskIds,
             pricing_scope: rules?.meta.price_scope ?? 'public_default',
             ...(rules ? accountPricingStatus(account, rules.meta.price_scope, rulesFallback) : {}),
@@ -758,7 +905,7 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
         if (accepted.length > 0)
             return ok(lines.join('\n'), structured);
         const first = reports.find(report => report.error)?.error;
-        return failure(lines.join('\n'), { ...structured, error: { category: first?.category ?? 'not_submitted', ...(first?.code ? { code: first.code } : {}) },
+        return failure(lines.join('\n'), { ...structured, error: { category: pause?.reason ?? first?.category ?? 'not_submitted', ...(pause ? { message: pause.message, next_step: nextStep } : {}), ...(first?.code ? { code: first.code } : {}) },
             charged: counts.outcome_unknown ? 'unknown' : 'no' });
     }
     catch (error) {

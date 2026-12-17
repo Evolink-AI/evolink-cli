@@ -98,6 +98,7 @@ for (const type of ['image', 'video', 'audio']) COMMANDS[`generate ${type}`] = [
     model: string('Model ID, with skip-estimate'), input: string('JSON object, with skip-estimate'), 'input-file': string('Local JSON file, with skip-estimate'),
     'inputs-file': string('Local JSON array or JSONL file of 1-50 inputs for one model, with skip-estimate'), prompt: string('Optional prompt, with skip-estimate and one input'),
     'media-seconds': { type: 'number', exclusive_minimum: 0, maximum: 3600, description: 'With skip-estimate' }, 'pricing-parameters': string('JSON object of declared billing usage, with skip-estimate'),
+    'approve-total-usd': { type: 'number', exclusive_minimum: 0, maximum: 10000, description: 'Only after the user explicitly approves a higher cumulative total for a replacement quote' },
     'max-cost-usd': { type: 'number', exclusive_minimum: 0, maximum: 10000, description: 'An explicit user budget, with skip-estimate; still checked before submitting' } },
 ];
 

@@ -207,7 +207,7 @@ async function addBalance(config, estimate, lines, structured) {
                 if (!enoughLimit) {
                     lines.push(signedIn
                         ? `The EvoLink MCP limit may not cover this. It is a limit the user set, not the account balance; they can raise it at ${trackedLink(MCP_CONSOLE_URL, 'api_keys')} (the key named "${MCP_KEY_NAME}").`
-                        : `This API key's limit may not cover this; raise it at ${trackedLink(API_KEYS_URL, 'api_keys')} or use another key.`);
+                        : `This API key's limit may not cover this; raise it at ${trackedLink(API_KEYS_URL, 'api_keys')}.`);
                 }
             }
         }
@@ -339,6 +339,9 @@ async function estimateBatch(config, entry, inputs, options) {
         estimate: combined,
     };
     await addBalance(config, combined, lines, structured);
+    if (structured.enough_limit === false || structured.enough_balance === false || structured.enough_daily_limit === false) {
+        lines.push('After approval the batch can submit the affordable requests in order, then pause at the first one that does not fit. Raising a limit does not change the approved budget.');
+    }
     if (quoted)
         lines.push(`Estimate valid until ${total.approval.expires_at}.`, closingLine(scope, status === 'token_billed', true), `One approval covers all ${count} input${count === 1 ? '' : 's'}: pass this pricing_quote with the same inputs, in the same order, to generate_${entry.kind}.`);
     else
