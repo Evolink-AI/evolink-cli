@@ -89,6 +89,14 @@ function budgetUC(budget) {
     const value = power < 0 ? div(b, rat(10n ** BigInt(-power))) : mul(b, rat(10n ** BigInt(power)));
     return mul(value, rat(680000n));
 }
+/** Round up for display only. Admission compares exact UC, including half-UC allowances. */
+export function totalBudget(halfUC, cap) {
+    const limit = cap === undefined ? undefined : budgetUC(cap);
+    const short = limit && halfUC * limit.d - 2n * limit.n;
+    const usd = (n, d = 1n) => Number((n * 1000000n + 1360000n * d - 1n) / (1360000n * d)) / 1000000;
+    return { minimum_total_usd: usd(halfUC), ...(cap === undefined ? {} : { max_cost_usd: cap }),
+        ...(limit && short && short > 0n ? { increase_usd: usd(short, limit.d) } : {}) };
+}
 export function rulesBudgetExceeded(uc, budget) {
     return cmp(decimal(uc), budgetUC(budget)) > 0;
 }
@@ -510,7 +518,7 @@ function chargeComponents(rule, declared, params, images, missing) {
 export const MAX_BATCH_ITEMS = 50;
 /** `batch_items` marks an approval of a whole batch (inputs); it never approves a single input, nor the reverse. */
 export const ApprovedRulesEstimate = z.object({ source: z.literal('pricing_rules'), price_scope: z.enum(['public_default', 'account']),
-    model_id: z.string().min(1).max(100), request_hash: z.string().regex(/^[a-f0-9]{64}$/),
+    model_id: z.string().min(1).max(100), request_hash: z.string().regex(/^(?:[a-f0-9]{64}|remaining_[a-f0-9]{32})$/),
     fingerprint: z.string().regex(/^[a-f0-9]{64}$/), total_uc: z.string().max(32).regex(/^\d+$/),
     expires_at: z.string().datetime({ offset: true }), batch_items: z.number().int().min(1).max(MAX_BATCH_ITEMS).optional() }).strict();
 function economicRules(rule) {

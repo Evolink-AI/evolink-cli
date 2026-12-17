@@ -24,13 +24,15 @@ export const ESTIMATE_OPT_OUT_GUIDANCE = [
 ].join(' ');
 /** How to submit several tasks: clients run paid tool calls one at a time, so one call per task and the wait for each result are what to avoid. */
 export const BATCH_GENERATION_GUIDANCE = [
-    'For several images or tasks of one model, pass inputs (up to 50 items, each like input) to estimate_cost and then, with its pricing_quote, to the generate tool: one estimate, one approval for the batch total, and one call that submits every item at once and returns each task_id right away.',
+    'For several images or tasks of one model, pass inputs (up to 50 items, each like input) to estimate_cost and then, with its pricing_quote, to the generate tool: one estimate, one approval for the batch total, and one call that submits the affordable items in order and returns their task IDs.',
     'For tasks of different models, submit one task per item with wait_seconds: 0.',
     'Either way, collect the results with list_tasks (task_ids, up to 50 per call; free and read-only, so these calls can run in parallel), and tell the user the tasks generate at the same time.',
     'Do not rely on n for the count: some models, such as GPT Image, often return fewer images than n.',
-    'To finish a batch, call the generate tool again with the same client_request_id and exactly the same inputs within 24 hours of its first submission: the items its result lists to finish (not submitted, or refused and since fixed) are then submitted, and accepted items return their original tasks without a new charge.',
-    'For an item with an unknown outcome, retry later the same way or check list_tasks.',
-    'Within those 24 hours, never resubmit accepted, not-submitted or unknown-outcome items under a new client_request_id: that creates and charges new tasks. Past them the same client_request_id no longer prevents a second charge: check list_tasks first, then submit only the items that did not go through, as a new batch with a new client_request_id.',
+    'To finish a paused batch, first report the reason, counts, action link and remaining cost. Wait for the user to ask to continue.',
+    'Use resume_batch=true with the same client_request_id, original approval, budget and exact inputs within 23 hours of the first submission.',
+    'Check unknown outcomes with list_tasks first. If the original record, credential or approval cannot be verified, do not resume.',
+    'Never resubmit accepted, not-submitted or unknown-outcome items under a new client_request_id without reconciling the original tasks and obtaining a fresh approval for missing items.',
+    'For a new generation, omit client_request_id. When a custom batch ID is necessary set new_batch=true only for a fresh ID. On conflict check existing tasks first. Never change the ID just to bypass a conflict.',
     'An item refused because it differs from what that client_request_id submitted earlier is a new task: it needs a new estimate, approval and client_request_id.',
 ].join(' ');
 /** Shared confirmation wording; approval and spending rules above still apply. */

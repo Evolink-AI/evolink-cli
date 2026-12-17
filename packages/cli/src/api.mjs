@@ -1,3 +1,6 @@
+import { getCredits } from './platform/core/src/services/api-client.js';
+import { batchBudget, billingIdentity, isReceiptOnlyStop } from './platform/core/src/services/batch-budget.js';
+import { runWithRequestCredentials } from './platform/core/src/request-context.js';
 import { PlatformClient } from './platform/core/src/platform-client.js';
 import { CliError, requireThat, safeMessage, safeText } from './errors.mjs';
 import { API, FILES, USER_AGENT, loopback, serviceURL } from './network.mjs';
@@ -25,11 +28,34 @@ export class Api {
   context(access, name, deadline) {
     // linkCampaign: site links the CLI shows are tagged utm_campaign=cli, not as the local MCP package.
     // deadline (performance.now() ms): the local wait's own limit, which shared task reads never run past.
-    return { serviceChannel: { accessToken: access.access_token }, clientName: 'EvoLink CLI', linkCampaign: 'cli',
+    return { serviceChannel: { accessToken: access.access_token }, batchLogin: access.binding, temporaryCredential: !!this.credentials.token, clientName: 'EvoLink CLI', linkCampaign: 'cli',
       http: { fetch: this.fetchFn, signal: this.signal, userAgent: USER_AGENT, client: 'cli', version: CLI_VERSION,
         controlBaseUrl: this.apiUrl.origin, filesBaseUrl: this.filesUrl.origin, ...(deadline !== undefined ? { deadline } : {}) } };
   }
-  async call(name, args = {}, { requireCapability = false, requiredInputs = [], deadline } = {}) {
+  async batchIdentity(access, { verifyToken = false, afterSave = false } = {}) {
+    const token = !!this.credentials.token;
+    if (token && !verifyToken) return;
+    const config = { channel: 'official', baseUrl: this.apiUrl.origin };
+    return runWithRequestCredentials(this.context(access, 'check_balance'), async () => {
+      const credits = await getCredits(config, 'check_balance', { signal: this.signal }, !token);
+      // A mixed-version reply can disable continuation without invalidating a
+      // receipt that was just saved for the same verified login.
+      if (afterSave && credits.token.billing_key_ref === undefined) return null;
+      return token ? undefined : billingIdentity(credits);
+    });
+  }
+  // A read-only decision never authorizes a new quote or a paid request.
+  async refreshClosedBatch(record, binding) {
+    const access = await this.credentials.access();
+    if (!record.retired || access.binding !== binding) return 'hidden';
+    const config = { channel: 'official', baseUrl: this.apiUrl.origin };
+    const result = await runWithRequestCredentials(this.context(access, 'check_balance'), () =>
+      batchBudget(config, record, [], performance.now() + 25000));
+    if (record.receiptGuard?.hidden || (await this.credentials.access()).binding !== binding) return 'hidden';
+    if (result === record.retired) return 'verified';
+    return isReceiptOnlyStop(result) ? 'read_only' : 'blocked';
+  }
+  async call(name, args = {}, { requireCapability = false, requiredInputs = [], deadline, batchJournal } = {}) {
     if (requireCapability) requireThat(this.platform.supports(name, requiredInputs),
       'capability_unavailable', 'This CLI does not contain the requested platform capability. Update the CLI; no request was sent.',
       { tool: name, required_inputs: requiredInputs, request_sent: false });
@@ -53,11 +79,13 @@ export class Api {
     }
     for (let attempt = 0; attempt < 2; attempt++) {
       const access = await this.credentials.access(attempt > 0, { deadline });
-      const result = await this.platform.call(name, args, this.context(access, name, deadline));
+      requireThat(!batchJournal?.expectedLogin || batchJournal.expectedLogin === access.binding,
+        'quote_session_changed', 'Login changed during the request. Check the original tasks.');
+      const result = await this.platform.call(name, args, { ...this.context(access, name, deadline), batchJournal });
       const data = result.structuredContent;
       const text = (result.content ?? []).filter(item => item.type === 'text').map(item => item.text).join('\n');
       if (result.isError || data?.ok === false) {
-        if (attempt === 0 && data?.error?.status === 401 && data?.charged !== 'unknown') continue;
+        if (!batchJournal && attempt === 0 && data?.error?.status === 401 && data?.charged !== 'unknown') continue;
         const taskReadCode = ['task_response_invalid', 'task_identity_mismatch', 'task_status_unknown', 'task_query_timeout'].includes(data?.error?.code) ? data.error.code : undefined;
         throw new CliError(this.signal?.aborted ? 'interrupted' : taskReadCode || data?.error?.category || 'api_failed',
           safeMessage(data?.error?.message || text || 'The EvoLink request was refused.'), { ...data, text: safeText(text) }, this.signal?.aborted ? 130 : 1);

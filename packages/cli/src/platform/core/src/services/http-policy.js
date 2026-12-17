@@ -102,7 +102,10 @@ export function siteUrl(pathOrUrl, fallback) {
         if (url.origin !== EVOLINK_SITE || url.username || url.password || url.hash
             || !['/dashboard', '/dashboard/credits', '/dashboard/keys', '/dashboard/mcp'].includes(url.pathname))
             return fallback;
-        // Only the documented console tab is accepted. Tracking is added locally.
+        // A numeric dashboard row ID is safe only on the key list. No credentials or caller tracking.
+        if (url.pathname === '/dashboard/keys' && /^\?key=[1-9]\d{0,15}$/.test(url.search)
+            && Number.isSafeInteger(Number(url.searchParams.get('key'))))
+            return url.href;
         if ([...url.searchParams].some(([key, v]) => key !== 'tab' || v !== 'mcp'))
             return fallback;
         return url.href;
