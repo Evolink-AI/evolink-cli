@@ -86,9 +86,55 @@ test('the real CLI names the missing input length and quotes the task once --med
   assert.equal(missing.data.error.code, 'estimate_unavailable');
   assert.deepEqual(missing.data.error.details.missing_usage, ['input_seconds']);
   assert.equal(missing.data.error.message, ['The total cannot be estimated yet, so no quote was saved. It depends on:',
-    '- input_seconds: pass the length of the input video or audio, in seconds, as media_seconds.', mapping].join('\n'));
+    '- input_seconds: For one video pass media_seconds. For multiple videos omit media_seconds and supply pricing_parameters.input_seconds as exact seconds per clip in video_urls order. Edits use the first element for output. Without the list the maximum is reserved.', mapping].join('\n'));
   const quoted = await f.run(['estimate', '--model', 'seedance-2.0-mini-reference-to-video', '--input', input, '--media-seconds', '5']);
   assert.equal(quoted.status, 0, JSON.stringify(quoted)); assert.equal(quoted.data.estimate.status, 'estimated');
   assert.equal(quoted.data.total_known, true); assert.ok(quoted.data.quote_id); assert.ok(Number(quoted.data.amounts.uc) > 0);
+  assert.equal(f.submissions, 0);
+});
+
+test('CLI honors ordered Seedance durations and a spending cap even with --skip-estimate', async t => {
+  const f = await fixture(t);
+  const input = { prompt: 'A city', duration: 5, quality: '720p', video_urls: ['https://files.example/one.mp4', 'https://files.example/two.mp4'] };
+  const args = ['--model', 'seedance-2.0-mini-reference-to-video', '--input', JSON.stringify(input)];
+  const clips = ['--pricing-parameters', JSON.stringify({ input_seconds: [6, 8] })];
+  const measured = await f.run(['estimate', ...args, ...clips]);
+  assert.equal(measured.status, 0, JSON.stringify(measured.data.error));
+  assert.ok(measured.data.quote_id);
+  const unknown = await f.run(['estimate', ...args, '--media-seconds', '6']);
+  assert.equal(unknown.status, 0, JSON.stringify(unknown.data.error));
+  assert.ok(Number(unknown.data.amounts.uc) > Number(measured.data.amounts.uc));
+  const notices = reply => reply.data.estimate.notes.filter(n => n.startsWith('The final charge may exceed'));
+  assert.deepEqual(notices(measured), []);
+  const middle = (Number(unknown.data.amounts.uc) + Number(measured.data.amounts.uc)) / 1360000;
+  const above = await f.run(['estimate', ...args, ...clips, '--max-cost-usd', String(middle)]);
+  assert.equal(above.status, 0, JSON.stringify(above.data.error));
+  assert.equal(notices(above).length, 1);
+  const refreshed = await f.run(['estimate', '--refresh-quote', above.data.quote_id]);
+  assert.equal(refreshed.status, 0);
+  assert.equal(notices(refreshed).length, 1);
+  const fits = await f.run(['estimate', ...args, ...clips, '--max-cost-usd', '5']);
+  assert.deepEqual(notices(fits), []);
+  assert.deepEqual(above.data.amounts, fits.data.amounts);
+  const cap = String(Math.floor(Number(measured.data.amounts.uc) / 6800 - 1) / 100);
+  for (const flags of [clips, ['--media-seconds', '6']]) {
+    const result = await f.run(['generate', 'video', ...args, ...flags, '--skip-estimate', '--max-cost-usd', cap]);
+    assert.notEqual(result.status, 0);
+    assert.equal(result.data.error.code, 'invalid_request');
+    assert.equal(result.data.error.details.error.param, 'max_cost_usd');
+    assert.equal(result.data.error.details.charged, 'no');
+  }
+  assert.equal(f.submissions, 0);
+});
+
+test('CLI absolute budgets pause quoted, skipped and resumed submissions before sending', async t => {
+  const f = await fixture(t);
+  for (const args of [['generate', 'video', '--quote', 'saved', '--confirm'],
+    ['generate', 'video', '--model', 'seedance-2.0-mini-reference-to-video', '--skip-estimate', '--max-cost-usd', '5', '--input', '{}'],
+    ['tasks', 'resume', '--quote', 'saved']]) {
+    const result = await f.run([...args, '--strict-budget']);
+    assert.notEqual(result.status, 0);
+    assert.equal(result.data.error.code, 'strict_budget_unavailable');
+  }
   assert.equal(f.submissions, 0);
 });

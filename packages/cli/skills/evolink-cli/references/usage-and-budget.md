@@ -1,5 +1,7 @@
 # Usage and budget boundaries
 
+For Seedance 2.5/2.6, automatic duration reserves 30 seconds of output and edits use the first clip. Pass `--max-cost-usd` when estimating if the user set a budget. Seedance and PixVerse show a budget risk notice only when the estimate fits but a possible hold exceeds that budget. A batch gets one comparison for its total. This check does not cap the final charge. If the user requires a guaranteed limit on holds or charges, pause before submitting or resuming. Never bypass the limit with a direct submission. Use `--strict-budget` on generation requests to stop before submission. This setting cannot guarantee a price.
+
 Read when the user asks about cost, historical usage, bills or spending limits.
 
 ```sh

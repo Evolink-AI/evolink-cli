@@ -43,9 +43,39 @@ export function withModelConstraints(model) {
     }
     // fb5616c5, nanobanana-3-image-generate.json: dependentSchemas.mask_url.
     // The mask takes one of the 14 input slots. The first reference is the image to edit.
+    // Keep the previously published input for existing callers. It is not a price selector on this route.
+    if (model.model === 'nano-banana-2-beta' && !model.params.model_params) {
+        const thinking = { type: 'string', enum: ['auto', 'min', 'high'], description: 'Accepted for compatibility and ignored. It does not affect the result or price.' };
+        model.params.model_params = { type: 'object', properties: { thinking_level: thinking } };
+        const properties = model.inputSchema?.schema.properties;
+        if (properties)
+            properties.model_params = model.params.model_params;
+    }
+    // keep_ratio belongs to legacy model names. The request always uses the resolved Mini ID.
+    if (model.model === 'seedance-2.0-mini-text-to-video' || model.model === 'seedance-2.0-mini-image-to-video') {
+        const ratio = model.params.aspect_ratio;
+        if (ratio?.enum) {
+            ratio.enum = ratio.enum.filter(value => value !== 'keep_ratio');
+            ratio.description = 'Output aspect ratio. Use adaptive to let the model choose.';
+            const schema = model.inputSchema?.schema;
+            const properties = schema?.properties;
+            if (properties?.aspect_ratio)
+                Object.assign(properties.aspect_ratio, { enum: ratio.enum, description: ratio.description });
+        }
+    }
     if (model.model === 'gemini-nano-banana-3') {
         model.conditions = [...(model.conditions ?? []), { if: { required: ['mask_url'] },
                 then: { required: ['image_urls'], properties: { image_urls: { type: 'array', minItems: 1, maxItems: 13 } } } }];
+    }
+    if (/^seedance-2\.6-(?:text-to-video|image-to-video|reference-to-video|video-extend)$/.test(model.model)) {
+        model.params.duration = { ...model.params.duration, anyOf: [{ type: 'integer', enum: [-1] }, { type: 'integer', minimum: 4, maximum: 30 }] };
+    }
+    if (model.model === 'kling-v4.5-preview-draft-to-video') {
+        model.constraints = { ...model.constraints, outputDuration: 'unknown' };
+    }
+    if (/^kling-v4-(?:flash-)?reference-to-video$/.test(model.model)) {
+        model.conditions = [...(model.conditions ?? []), { if: { required: ['keep_original_sound'], properties: { keep_original_sound: { enum: [true] } } },
+                then: { required: ['video_urls'], properties: { video_urls: { type: 'array', minItems: 1 } } } }];
     }
     // The four standard Kling 4.0 OpenAPI pages at fb5616c5 document these two fields.
     // Other inputs still follow the version recorded in the model's original snapshot.
@@ -65,15 +95,14 @@ export function withModelConstraints(model) {
             schema.allOf = [...(Array.isArray(schema.allOf) ? schema.allOf : []), hdr];
         }
     }
-    // mintlify-docs kling-v4-video-edit.json and kling-v4-flash-video-edit.json: duration is 3-30 (Flash 3-20) seconds
-    // or "auto" (as long as the input video); the generated index keeps the range but leaves any string open.
-    const klingEditMaximum = { 'kling-v4-video-edit': 30, 'kling-v4-flash-video-edit': 20 }[model.model];
-    if (klingEditMaximum) {
-        const anyOf = [{ type: 'integer', minimum: 3, maximum: klingEditMaximum }, { type: 'string', enum: ['auto'] }];
-        model.params.duration = { ...model.params.duration, anyOf };
+    // The simplified mixed union would otherwise accept any string in place of "auto".
+    if (/^kling-v4-(?:flash-)?(?:text-to-video|image-to-video|reference-to-video|video-edit)$|^kling-v4\.5-preview-(?:text-to-video|image-to-video)$/.test(model.model)) {
+        const duration = model.params.duration;
+        const anyOf = [{ type: 'integer', minimum: 3, maximum: duration.maximum }, { type: 'string', enum: ['auto'] }];
+        model.params.duration = { ...duration, anyOf };
         const properties = model.inputSchema?.schema.properties;
         if (properties)
-            properties.duration = { anyOf, description: model.params.duration.description, default: model.params.duration.default };
+            properties.duration = { anyOf, description: duration.description, default: duration.default };
     }
     if (['gpt-image-2', 'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst', 'gpt-image-2-beta'].includes(model.model)) {
         model.constraints = { ...model.constraints, imageSize: {

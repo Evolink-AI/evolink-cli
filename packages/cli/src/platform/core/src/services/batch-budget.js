@@ -86,7 +86,18 @@ function archived(key) {
 }
 const login = () => digest(currentRequestCredentials()?.batchLogin ?? gatewayAuthHeaders().Authorization);
 const interactive = () => currentCredentialMode() === 'signed_in' && !currentRequestCredentials()?.temporaryCredential;
+let capacityRefusals = 0;
+export function batchCapacity() {
+    return { full: records.size, full_limit: MAX_RECORDS, compact: compact.size, compact_limit: MAX_COMPACT,
+        active: active.size, refused: capacityRefusals };
+}
 function makeRoom(owner, now) {
+    const ok = reserveRoom(owner, now);
+    if (!ok)
+        capacityRefusals++;
+    return ok;
+}
+function reserveRoom(owner, now) {
     if (records.size < MAX_PER_OWNER)
         return true;
     let count = 0;
