@@ -55,7 +55,7 @@ export class Api {
     if (result === record.retired) return 'verified';
     return isReceiptOnlyStop(result) ? 'read_only' : 'blocked';
   }
-  async call(name, args = {}, { requireCapability = false, requiredInputs = [], deadline, batchJournal } = {}) {
+  async call(name, args = {}, { requireCapability = false, requiredInputs = [], deadline, batchJournal, originalBatchBudgetUSD } = {}) {
     if (requireCapability) requireThat(this.platform.supports(name, requiredInputs),
       'capability_unavailable', 'This CLI does not contain the requested platform capability. Update the CLI; no request was sent.',
       { tool: name, required_inputs: requiredInputs, request_sent: false });
@@ -81,7 +81,7 @@ export class Api {
       const access = await this.credentials.access(attempt > 0, { deadline });
       requireThat(!batchJournal?.expectedLogin || batchJournal.expectedLogin === access.binding,
         'quote_session_changed', 'Login changed during the request. Check the original tasks.');
-      const result = await this.platform.call(name, args, { ...this.context(access, name, deadline), batchJournal });
+      const result = await this.platform.call(name, args, { ...this.context(access, name, deadline), batchJournal, originalBatchBudgetUSD });
       const data = result.structuredContent;
       const text = (result.content ?? []).filter(item => item.type === 'text').map(item => item.text).join('\n');
       if (result.isError || data?.ok === false) {

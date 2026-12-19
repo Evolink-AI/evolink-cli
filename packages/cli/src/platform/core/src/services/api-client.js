@@ -55,6 +55,16 @@ function isRetryable(error) {
         return true; // network errors (DNS, reset, …)
     return false;
 }
+async function retryPause(delay, budget) {
+    const started = monotonicNow();
+    try {
+        await sleep(delay, budget.signal);
+    }
+    finally {
+        if (budget.stage)
+            currentRequestCredentials()?.onRead?.(budget.stage, 'wait', monotonicNow() - started);
+    }
+}
 /** A gateway answer (rate limit, overload) says more than "ran out of time"; network and timeout failures do not. */
 function budgetError(error) {
     return error instanceof ApiHttpError || !isRetryable(error) ? error : new TaskQueryTimeoutError(error);
@@ -70,7 +80,7 @@ export async function withRetry(fn, retries, baseDelayMs, budget = {}) {
             if (attempt < retries && isRetryable(error) && !stopped(budget.signal)) {
                 if (budget.deadline === undefined) {
                     const retryAfterMs = error instanceof ApiHttpError ? error.retryAfterMs : undefined;
-                    await sleep(Math.min(retryAfterMs ?? baseDelayMs * (attempt + 1), MAX_RETRY_DELAY_MS), budget.signal);
+                    await retryPause(Math.min(retryAfterMs ?? baseDelayMs * (attempt + 1), MAX_RETRY_DELAY_MS), budget);
                     if (stopped(budget.signal))
                         throw error;
                     continue;
@@ -81,7 +91,7 @@ export async function withRetry(fn, retries, baseDelayMs, budget = {}) {
                 // Twice the read minimum leaves room for timer lateness before the retry's own check.
                 if (delay > MAX_RETRY_DELAY_MS || remainingMs(budget.deadline) < delay + 2 * MIN_READ_MS)
                     throw budgetError(error);
-                await sleep(delay, budget.signal);
+                await retryPause(delay, budget);
                 if (stopped(budget.signal))
                     throw error;
                 continue;
@@ -94,7 +104,33 @@ export async function withRetry(fn, retries, baseDelayMs, budget = {}) {
     throw lastError;
 }
 // --- Core request (no retry) ---
+function stageFor(options) {
+    if (options.path === '/v1/models')
+        return 'models';
+    if (options.path === '/v1/credits')
+        return options.tool === 'estimate_cost' ? 'estimate_balance' : 'balance';
+    if (options.tool === 'get_task')
+        return 'task';
+    if (options.tool === 'list_tasks')
+        return 'tasks';
+}
 async function rawRequest(config, options) {
+    const observer = currentRequestCredentials()?.onRead;
+    const stage = observer && stageFor(options);
+    if (!stage || !observer)
+        return requestOnce(config, options);
+    const started = monotonicNow();
+    try {
+        const result = await requestOnce(config, options);
+        observer(stage, 'ok', monotonicNow() - started);
+        return result;
+    }
+    catch (error) {
+        observer(stage, error instanceof ApiHttpError && error.status === 429 ? 'limited' : 'failed', monotonicNow() - started);
+        throw error;
+    }
+}
+async function requestOnce(config, options) {
     const isPaid = options.method === 'POST' && !!options.idempotencyKey;
     let headers;
     let body;
@@ -205,7 +241,7 @@ export async function submitTask(config, options) {
 export async function getAvailableModelIds(config) {
     const { data } = await withRetry(() => rawRequest(config, {
         method: 'GET', path: '/v1/models', tool: 'model_catalog',
-    }), 2, 1500);
+    }), 2, 1500, { stage: 'models' });
     if (!Array.isArray(data.data) || data.data.some(model => typeof model.id !== 'string')) {
         throw new Error('The available-model list could not be verified. Try again before generating.');
     }
@@ -226,7 +262,7 @@ export async function apiRequest(config, options) {
 /** One task (GET /v1/tasks/{id}). Unfinished tasks sync with the provider on every read, so callers pace themselves. */
 export async function queryTask(config, taskId, tool = 'get_task', budget = {}) {
     const { data, requestId } = await withRetry(() => rawRequest(config, { method: 'GET', path: `/v1/tasks/${encodeURIComponent(taskId)}`, tool,
-        deadline: budget.deadline, signal: budget.signal }), budget.retries ?? 2, 1500, budget);
+        deadline: budget.deadline, signal: budget.signal }), budget.retries ?? 2, 1500, { ...budget, stage: 'task' });
     return parseTaskResponse(data, taskId, requestId);
 }
 /** Up to 50 tasks in one call (POST /v1/tasks/batch); unknown or foreign IDs are simply absent. */
@@ -239,7 +275,7 @@ export async function queryTasks(config, taskIds, tool = 'list_tasks', budget = 
         tool,
         deadline: budget.deadline,
         signal: budget.signal,
-    }), 2, 1500, budget);
+    }), 2, 1500, { ...budget, stage: 'tasks' });
     return parseBatchTasks(data, taskIds, requestId);
 }
 /** The account's recent tasks, newest first (GET /v1/tasks). Items carry no result links. */
@@ -253,7 +289,8 @@ export async function listTasks(config, query, tool = 'list_tasks', options = {}
         params.set('model', query.model);
     params.set('page', String(query.page ?? 1));
     params.set('page_size', String(query.pageSize ?? 20));
-    const { data } = await withRetry(() => rawRequest(config, { method: 'GET', path: `/v1/tasks?${params}`, tool, timeoutMs: options.timeoutMs }), options.retries ?? 2, 1500);
+    const { data } = await withRetry(() => rawRequest(config, { method: 'GET', path: `/v1/tasks?${params}`, tool,
+        timeoutMs: options.timeoutMs, deadline: options.deadline, signal: options.signal }), options.retries ?? 2, 1500, { ...options, stage: 'tasks' });
     if (!data || !Array.isArray(data.data) || !Number.isSafeInteger(data.total) || data.total < 0) {
         throw new ApiHttpError(502, 'The task list could not be verified. Retry this read; do not infer zero usage or submit another task.');
     }
@@ -286,7 +323,7 @@ export async function requestUploadToken(config, tool) {
 }
 /** Account balance and this key's usage (GET /v1/credits). */
 export async function getCredits(config, tool = 'check_balance', budget = {}, batchIdentity = false) {
-    const { data, requestId } = await withRetry(() => rawRequest(config, { method: 'GET', path: '/v1/credits', batchIdentity, tool, deadline: budget.deadline, signal: budget.signal }), 2, 1000, budget);
+    const { data, requestId } = await withRetry(() => rawRequest(config, { method: 'GET', path: '/v1/credits', batchIdentity, tool, deadline: budget.deadline, signal: budget.signal }), 2, 1000, { ...budget, stage: tool === 'estimate_cost' ? 'estimate_balance' : 'balance' });
     if (data.success === false || !data.data?.user || !data.data?.token) {
         const info = classifyGatewayError(500, { error: { message: data.message || 'The balance could not be read.' } }, undefined, requestId);
         throw new ApiHttpError(500, formatGatewayError(info), undefined, requestId, info);

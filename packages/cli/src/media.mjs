@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { hash } from './state.mjs';
 import { CliError, requireThat, fileError } from './errors.mjs';
-import { APPROVAL_TTL_MS, REFERENCE_BUDGET_FACTOR, priceRose, referenceBudgetExceeded, rulesBudgetExceeded } from './platform/core/src/services/pricing-rules-estimate.js';
+import { APPROVAL_TTL_MS, REFERENCE_BUDGET_FACTOR, priceRose, referenceBudgetExceeded, rulesBudgetExceeded, remainingNoticeBudget } from './platform/core/src/services/pricing-rules-estimate.js';
 import { compareDecimal } from './platform/core/src/services/pricing-quote-client.js';
 import { batchSummary, publicRefusal, summaryText, limitAction, activePause, requiresIdentityCheck } from './platform/core/src/services/batch-generation.js';
 import { inheritBatch, replacementBudget, sameBudget, retire, temporaryBalanceFailure } from './platform/core/src/services/batch-budget.js';
@@ -215,11 +215,13 @@ export class Media {
     return view;
   }
   /** Obtains and checks an estimate and builds its quote record; nothing is saved. */
-  async prepareQuote(args) {
+  async prepareQuote(args, noticeBudget = args.max_cost_usd, originalBatchBudgetUSD) {
     const { max_cost_usd, workflow, ...input } = args;
     let quote;
     try {
-      quote = await this.client.call('estimate_cost', input);
+      // A replacement uses the remaining budget for disclosure only. Its approval still checks the full history.
+      quote = await this.client.call('estimate_cost', noticeBudget === undefined ? input : { ...input, max_cost_usd: noticeBudget },
+        { originalBatchBudgetUSD });
 
       checkEstimate(quote, max_cost_usd, Array.isArray(input.inputs));
       requireThat(['image', 'video', 'audio'].includes(quote.type), 'unsupported_model', 'This model is not a media generation model.');
@@ -730,7 +732,10 @@ export class Media {
     const status = await this.client.refreshClosedBatch(row, quote.verifiedLogin).catch(() => 'hidden');
     if (status !== 'verified') return cannotQuote(status === 'read_only' && quote.binding === quote.verifiedLogin);
     try {
-      const prepared = await this.prepareQuote({ ...original, inputs: indices.map(i => original.inputs[i]) });
+      const history = inheritBatch(row, indices);
+      const prior = replacementBudget(history, '0', false, max_cost_usd).prior_uc;
+      const prepared = await this.prepareQuote({ ...original, inputs: indices.map(i => original.inputs[i]) },
+        remainingNoticeBudget(max_cost_usd, prior), max_cost_usd);
       if (prepared.stored.binding !== quote.verifiedLogin) return cannotQuote(false);
       if (!prepared.stored.args.pricing_quote) return;
       const child = prepared.stored;
@@ -738,7 +743,7 @@ export class Media {
       const family = await this.batchFamily(quote.id);
       if (!Number.isFinite(family.started) || this.now() >= family.started + RECOVERY_WINDOW_MS) return;
       child.expires_at = Math.min(child.expires_at, family.started + RECOVERY_WINDOW_MS);
-      child.history = inheritBatch(row, indices);
+      child.history = history;
       child.original_indices = child.history.indices;
       child.budget = replacementBudget(child.history, child.args.pricing_quote.total_uc, child.estimate.status === 'token_billed', max_cost_usd);
       if (max_cost_usd !== undefined) child.args.max_cost_usd = max_cost_usd;
@@ -770,7 +775,7 @@ export class Media {
           original_indices: child.original_indices, estimate: prepared.view.estimate,
           expires_at: new Date(child.expires_at).toISOString(), requires_confirmation: true };
       }
-      next = { ...next, pricing_scope, account_pricing,
+      next = { ...next, estimate: prepared.view.estimate, pricing_scope, account_pricing,
         estimate_decreased: reuse ? previousTotal === child.budget.minimum_total_usd && !!next.estimate_decreased
           : child.budget.minimum_total_usd < previousTotal && !child.budget.increase_usd,
         issued_pricing_scope: (reuse ? previous : child).args.pricing_quote.price_scope, requires_confirmation: !child.budget.confirmation_blocked };

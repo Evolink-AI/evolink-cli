@@ -321,6 +321,7 @@ export async function getPricingRules(input, options = {}) {
     const existing = pending.get(key);
     if (existing)
         return existing;
+    const started = performance.now();
     const task = (async () => {
         let conditional = Boolean(old?.etag);
         for (let attempt = 0; attempt < 2; attempt++) {
@@ -370,7 +371,18 @@ export async function getPricingRules(input, options = {}) {
         throw new PricingRulesError('expired_pricing_rules');
     })().finally(() => pending.delete(key));
     pending.set(key, task);
-    return task;
+    const observe = currentRequestCredentials()?.onRead;
+    if (!observe)
+        return task;
+    try {
+        const result = await task;
+        observe('pricing', 'ok', performance.now() - started);
+        return result;
+    }
+    catch (error) {
+        observe('pricing', error instanceof PricingRulesError && error.status === 429 ? 'limited' : 'failed', performance.now() - started);
+        throw error;
+    }
 }
 export function resetPricingRulesCacheForTests() { cache.clear(); accountCache.clear(); accountListCache.clear(); accountPricesNotOffered.clear(); pending.clear(); }
 /** The error code of a refused request, when its body is the gateway's JSON error envelope. */

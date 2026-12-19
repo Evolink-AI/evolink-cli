@@ -24,6 +24,23 @@ const GENERATION_MODELS = new Set([
 const EDIT_MODELS = new Set(['seedance-2.5-video-edit', 'seedance-2.5-flash-video-edit']);
 /** The routes that can search the web (model_params.web_search). */
 const SEARCH_MODELS = new Set(['seedance-2.5-text-to-video', 'seedance-2.5-flash-text-to-video']);
+export function isSeedance26Flash(id) {
+    return /^seedance-2\.6-flash-(?:(?:text|image|reference)-to-video|video-edit|video-extend)$/.test(id);
+}
+/** URI syntax in OpenAPI alone does not exclude stored asset IDs. */
+export function flashAssetIssue(id, input) {
+    if (!isSeedance26Flash(id))
+        return;
+    for (const name of ['image_urls', 'video_urls', 'audio_urls']) {
+        const list = input[name];
+        if (!Array.isArray(list))
+            continue;
+        const index = list.findIndex(url => typeof url === 'string' && /^asset:\/\//i.test(url.trim()));
+        if (index >= 0)
+            return { param: name + '[' + index + ']',
+                problem: 'Seedance 2.6 Flash requires a public HTTP(S) URL. Replace the asset:// reference before submitting.' };
+    }
+}
 /** Match the resolved catalog identity, never a borrowed documentation alias. */
 export function isSeedanceGeneration(entry) {
     return entry.id !== undefined && GENERATION_MODELS.has(entry.id)
@@ -99,7 +116,7 @@ export function seedanceInputRules(entry) {
             ...flash && isSeedanceSearch(entry) ? ['model_params.web_search=true requires content_filter=true'] : []],
         warnings_only: [flash ? 'Other unverified search and content_filter combinations do not add blocking checks.'
                 : 'Other unverified duration boundaries and search/content_filter combinations do not add blocking checks.'],
-        ...(isSeedanceEdit(entry) ? { duration_usage: 'duration=-1 selects video editing; supply expected output seconds separately as pricing_parameters.duration_seconds, not as input.duration.' } : {}),
+        ...(isSeedanceEdit(entry) ? { duration_usage: 'duration=-1 selects video editing. For multiple videos provide exact seconds in pricing_parameters.input_seconds in video_urls order. The first item determines the output reservation. For one clip use media_seconds.' } : {}),
         ...(isSeedanceSearch(entry) ? { search_usage: 'Search defaults to off. When model_params.web_search=true, missing search_count produces a partial subtotal assuming zero searches, with separate per-search rates. Expected counts are not execution limits; one task may search multiple times.' } : {}),
     };
 }

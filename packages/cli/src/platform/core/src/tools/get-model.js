@@ -2,13 +2,14 @@
 // Generated from Evolink-AI/evolink-mcp; adapted for direct REST operations. See platform/LICENSE and platform/NOTICE.
 import { z } from 'zod';
 import { modelParamsMeta } from '../data/model-params.js';
-import { aliasResolution, pricedFromRule, resolveModel, suggestModels } from '../services/model-catalog.js';
+import { ambiguousModels, aliasResolution, pricedFromRule, resolveModel, suggestModels } from '../services/model-catalog.js';
 import { billedByMediaLength, formatPrice } from '../services/pricing-client.js';
 import { getPricingRules } from '../services/pricing-rules-client.js';
 import { accountRulesAccess, billingUsageHelp, tokenReferenceHelp } from '../services/pricing-rules-estimate.js';
 import { formatUsd } from '../services/error-handler.js';
 import { trackedLink } from '../services/utm.js';
 import { READ_ONLY, errorResult, failure, ok } from './shared.js';
+import { textModelRefusal } from './text-model.js';
 import { modelTitle } from './search-models.js';
 import { referenceInputs } from '../services/model-capabilities.js';
 import { seedanceInputRules } from '../services/seedance-input.js';
@@ -88,8 +89,14 @@ export function registerGetModel(server, config) {
         annotations: { title: 'Get model parameters and pricing', ...READ_ONLY },
     }, async ({ model }) => {
         try {
-            const { catalog, entry } = await resolveModel(model, config);
+            const { catalog, entry } = await resolveModel(model, config, { discovery: true });
             if (!entry) {
+                const matches = ambiguousModels(catalog, model);
+                if (matches.length)
+                    return failure('This alias matches multiple models. Choose a specific model ID from ' + matches.join(', ') + '. Nothing was submitted or charged.', { error: { category: 'invalid_request', param: 'model' }, suggestions: matches, charged: 'no' });
+                const textOnly = textModelRefusal(catalog, model);
+                if (textOnly)
+                    return textOnly;
                 const suggestions = suggestModels(catalog, model);
                 return failure(`Unknown model "${model}".${suggestions.length ? ` Did you mean: ${suggestions.join(', ')}?` : ''} Use search_models to find model IDs.`, { error: { category: 'not_found', param: 'model' }, suggestions });
             }

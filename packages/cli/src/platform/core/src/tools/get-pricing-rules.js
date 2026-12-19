@@ -66,6 +66,9 @@ export function registerPricingRules(server, config) {
             const safeError = error instanceof PricingRulesError ? error : new PricingRulesError(currentRequestCredentials()?.http?.signal?.aborted ? 'interrupted'
                 : error instanceof RequestTimeoutError ? 'pricing_rules_timeout'
                     : error instanceof TypeError ? 'pricing_rules_network_error' : 'pricing_rules_unavailable');
+            if (safeError.status === 404 && input.model?.trim().toLowerCase() === 'gemini-4-helium') {
+                return failure('The published model ID is gemini-helium. Retry the pricing lookup with that ID.', { error: { category: 'not_found', param: 'model' }, suggestions: ['gemini-helium'], charged: 'no' });
+            }
             return failure(safeError.status === 404
                 ? 'No public pricing rules are published for this model and filters. This does not mean the model is free or unavailable.'
                 : safeError.code === 'interrupted' ? 'Public pricing rules lookup was interrupted. No quote or spending limit was established.'

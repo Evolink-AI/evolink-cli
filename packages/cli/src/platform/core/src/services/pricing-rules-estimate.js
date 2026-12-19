@@ -6,10 +6,10 @@ import { gatewayAuthHeaders } from '../config.js';
 import { currentRequestCredentials } from '../request-context.js';
 import { RequestTimeoutError } from './http-policy.js';
 import { PricingRulesError, getPricingRules, recentModelRules } from './pricing-rules-client.js';
-import { QuoteError, compareDecimal, isUsageParameter, prepareQuoteParameters, quoteRequestHash, reservationErrorOrigin } from './pricing-quote-client.js';
-import { prepareSeedanceInput } from './seedance-input.js';
+import { QuoteError, automaticSeedance, seedanceEditRoute, seedanceVideoPolicy, seedanceVideoReservation, multipleVideoLimit, compareDecimal, isUsageParameter, prepareQuoteParameters, quoteRequestHash, reservationErrorOrigin } from './pricing-quote-client.js';
+import { isSeedance26Flash, prepareSeedanceInput } from './seedance-input.js';
 import { searchUsage } from './search-usage.js';
-import { CONSERVATIVE_QUOTE_PARAMETERS } from './pricing-derived.js';
+import { CONSERVATIVE_QUOTE_PARAMETERS, seedream55Tier } from './pricing-derived.js';
 import { catalogIdOf, findRule, ruleIsFor } from './public-model-ids.js';
 import { INPUT_IMAGE_TOKENS, SVG_AUTHOR_INPUT_TOKENS, SVG_AUTHOR_OUTPUT_TOKENS, SVG_DEFAULT_AUTHOR, isTokenImageModel, tokenImageReservation } from './gpt-image-tokens.js';
 import { OMNI_IMAGE_TOKENS, OMNI_UNREAD_TIER, isOmniTokenModel, omniInputTiers, omniLowerInputTier, omniQuotedTier, omniReservation } from './omni-tokens.js';
@@ -114,7 +114,7 @@ const arity = { constant: [0, 0], variable: [0, 0], lookup: [0, 0],
     add: [2, 32], multiply: [2, 32], subtract: [2, 2], divide: [2, 2], min: [2, 32], max: [2, 32], clamp: [3, 3],
     ceil: [1, 1], floor: [1, 1], if: [3, 3], eq: [2, 2], neq: [2, 2], lt: [2, 2], lte: [2, 2], gt: [2, 2], gte: [2, 2],
     and: [2, 32], or: [2, 32], not: [1, 1] };
-function checkExpression(node, declared, depth = 0, budget = { nodes: 0 }) {
+export function checkExpression(node, declared, depth = 0, budget = { nodes: 0 }) {
     const bounds = arity[node.op], size = node.args?.length ?? 0;
     if (depth > 32 || ++budget.nodes > 10_000 || !bounds || size < bounds[0] || size > bounds[1]) {
         fail('invalid_pricing_expression', 'The pricing rule has an unsupported or malformed expression.');
@@ -149,12 +149,24 @@ function componentReads(c) {
 }
 /** How to give a usage value an estimate lacks, or why only the finished task knows it. */
 function usageHint(name, entry, declared) {
+    if (name === 'reference_video_seconds')
+        return 'pass the combined length of the reference videos as pricing_parameters.reference_video_seconds, separately from the edited video';
+    if ((name === 'input_seconds' || name === 'first_input_video_seconds') && seedanceVideoPolicy(entry.id)) {
+        return 'For one video pass media_seconds. For multiple videos omit media_seconds and supply pricing_parameters.input_seconds as exact seconds per clip in video_urls order. Edits use the first element for output. Without the list the maximum is reserved.';
+    }
+    if (name === 'input_seconds' && ['kling-v4-reference-to-video', 'kling-v4-flash-reference-to-video', 'pixverse-v7-reference-to-video', 'muse-video-2-video-edit'].includes(entry.id)) {
+        return 'For one clip use media_seconds. For multiple clips pass pricing_parameters.input_seconds as an array of seconds in video_urls order. Otherwise the maximum is reserved.';
+    }
     if (name === 'media_seconds')
-        return 'pass the length of the input video in seconds as media_seconds (for several reference videos, the longest one\'s): EvoLink measures it at submission and reserves its tokens with the output\'s.';
+        return 'pass the length of the input video in seconds as media_seconds. For Gemini Omni Flash with multiple reference videos, use the longest video. EvoLink measures it at submission and reserves input and output tokens.';
     if (name === 'input_seconds' || name === 'first_input_video_seconds')
         return 'pass the length of the input video or audio, in seconds, as media_seconds.';
     if (name === 'source_output_seconds')
         return `pass the length of the source task's output, in seconds, in pricing_parameters.${name}.`;
+    if (name === 'duration_seconds' && seedanceEditRoute(entry.id))
+        return 'editing uses the first input video length for its reservation.';
+    if (name === 'duration_seconds' && automaticSeedance(entry.id, -1))
+        return 'automatic duration (-1) reserves 30 output seconds. No prediction is required.';
     if (name === 'output_seconds' || name === 'duration_seconds') {
         // As prepareQuoteParameters reads it: media_seconds stands for the billed length only where the model takes no duration.
         return entry.spec && !entry.spec.params.duration && !declared.has('duration') && entry.spec.constraints?.outputDuration !== 'unknown'
@@ -622,7 +634,62 @@ export function calculateRulesEstimate(body, entry, input, options = {}) {
             assumed_count: String(params[search.parameter]), assumption: expected ? 'expected_usage' : 'zero_searches',
             actual_count_known: false, unit: 'search', unit_price_amounts: amountsForUC(component.rate.uc) };
     });
-    const { components, total } = reserved?.needs ? { components: [], total: 0n } : chargeComponents(rule, declared, params, images, missing);
+    // Keep the caller's usage in the request hash and round-trippable parameters. Only the hold
+    // uses these service-side margins, including for batch approvals and hard budget checks.
+    const draft = id === 'kling-v4.5-preview-draft-to-video';
+    const portrait = id === 'omnihuman-2.0';
+    const seedance = seedanceVideoReservation(id, effectiveInput);
+    const smartSeedance = automaticSeedance(id, effectiveInput.duration);
+    const seedanceEditHold = seedanceEditRoute(id);
+    const chargeParams = { ...params };
+    // Retain submitted hints for approval round trips. They cannot lower the automatic-duration hold.
+    if (smartSeedance)
+        chargeParams.duration_seconds = 30;
+    // In an edit the rule's zero sentinel selects the measured first video instead of a prediction.
+    if (seedanceEditHold)
+        chargeParams.duration_seconds = 0;
+    if (isSeedance26Flash(id)) {
+        // Match Seedance26FlashWholeSeconds after summing clips. Keep the submitted
+        // measurements in the quote for approval and replay, including fractions.
+        for (const field of ['input_seconds', 'first_input_video_seconds']) {
+            const value = Number(params[field]);
+            if (value > 0)
+                chargeParams[field] = Math.min(30, Math.ceil(Math.round(value * 1e6) / 1e6));
+        }
+    }
+    else if (seedance) {
+        // GroAPI sums float64 durations before rounding the combined total up to a tenth.
+        // Exact arithmetic on the intermediate sum (e.g. 4.4 + 2.4) can cross that boundary.
+        const output = Number(seedance.edit ? params.first_input_video_seconds : params.duration ?? params.duration_seconds);
+        const input = Number(params.input_seconds);
+        if (output > 0 && input > output) {
+            const tenths = BigInt(Math.ceil((output + input) * 10));
+            const exactTenths = rounded(mul(add(decimal(output), decimal(input)), rat(10n)), 'ceil').n;
+            if (exactTenths !== tenths)
+                chargeParams.input_seconds = display(add(rat(tenths, 10n), decimal(-output)), 18);
+        }
+    }
+    if ((draft || portrait) && !declared.has('duration_seconds'))
+        fail('pricing_rules_unavailable', 'Missing duration pricing for this model.');
+    if (params.duration_seconds !== undefined) {
+        if (draft)
+            chargeParams.duration_seconds = 45;
+        if (portrait) {
+            const measured = Math.round(Number(params.duration_seconds) * 1e6) / 1e6;
+            chargeParams.duration_seconds = (Math.ceil(measured * 10 - 1e-6) + 10) / 10;
+        }
+    }
+    const { components, total } = reserved?.needs ? { components: [], total: 0n } : chargeComponents(rule, declared, chargeParams, images, missing);
+    // Old policies can still bill the input image while silently dropping a 3K output.
+    if (entry.id === 'doubao-seedream-5.5') {
+        const tier = seedream55Tier(effectiveInput);
+        if (!tier)
+            fail('invalid_quote_parameter', 'Use a supported Seedream 5.5 size and quality.');
+        const outputs = components.filter(c => c.id.startsWith('output_image_') && c.quantity !== '0');
+        if (outputs.length !== 1 || outputs[0].id !== 'output_image_' + tier || outputs[0].quantity !== '1' || outputs[0].subtotal_uc === '0') {
+            fail('pricing_rules_unavailable', 'The pricing rules do not match the requested Seedream 5.5 output tier. Refresh pricing before continuing.');
+        }
+    }
     if (total > BigInt(Number.MAX_SAFE_INTEGER))
         fail('invalid_pricing_expression', 'The estimated charge exceeds its supported range.');
     // No media generation is free. A total of 0 comes only from usage given as 0, which then counts as missing, so
@@ -700,6 +767,40 @@ export function calculateRulesEstimate(body, entry, input, options = {}) {
                         : status === 'token_billed' && qwen ? qwenNotes(qwen, ignored)
                             : status === 'token_billed' && minimax ? minimaxNotes(minimax, ignored)
                                 : ['Confirm the estimated cost before generation. Actual billed usage and final charges may differ.']] };
+    // Keep this local to the comparison. It is not a charge, approval or generation parameter.
+    let possibleHoldUC;
+    const videoPolicy = seedanceVideoPolicy(id);
+    const probeLimit = videoPolicy?.limit ?? (id === 'pixverse-v7-reference-to-video' ? 30 : undefined);
+    if (probeLimit && Array.isArray(effectiveInput.video_urls) && effectiveInput.video_urls.length &&
+        status === 'estimated' && declared.has('input_seconds')) {
+        const blind = { ...chargeParams, input_seconds: probeLimit,
+            ...(videoPolicy?.edit ? { first_input_video_seconds: probeLimit } : {}) };
+        const absent = new Set();
+        const possible = chargeComponents(rule, declared, blind, images, absent).total;
+        if (!absent.size && possible > total)
+            possibleHoldUC = String(possible);
+    }
+    const multiLimit = multipleVideoLimit(id, effectiveInput);
+    if (seedance) {
+        const measured = Array.isArray(pricingParameters?.input_seconds);
+        estimate.notes.push(measured
+            ? 'Seedance uses exact durations in video_urls order.'
+            : 'Seedance reserves up to ' + seedance.limit + ' input seconds because exact per-clip durations are unavailable. A single media_seconds value cannot measure several clips. For multiple videos, omit media_seconds and supply pricing_parameters.input_seconds in video_urls order.');
+    }
+    else if (multiLimit)
+        estimate.notes.push(Array.isArray(pricingParameters?.input_seconds)
+            ? 'Using the supplied clip lengths in video_urls order. Muse rounds each clip separately. Use exact measurements, including fractions of a second. If only rounded times are available, omit the list to reserve the maximum. Final billing uses measured durations.'
+            : 'Multiple videos: a single media_seconds value cannot price this input. Reserving the maximum of ' + multiLimit + ' billable input seconds. For a closer estimate omit media_seconds and pass pricing_parameters.input_seconds as a list of durations, one per clip.');
+    if (smartSeedance)
+        estimate.notes.push('Seedance automatic duration reserves 30 output seconds for approval and budget checks, even if you provide a shorter duration_seconds estimate. Video input is billed separately. Billing uses the actual output length when the service reports it.');
+    if (seedanceEditHold)
+        estimate.notes.push(isSeedance26Flash(id)
+            ? 'Seedance 2.6 Flash editing bills twice the source duration rounded up to whole seconds, with a 4–30 second range before doubling. Output length does not affect the charge.'
+            : 'Seedance editing estimates output based on the first video and bills input separately. An unknown first duration counts as 30 seconds.');
+    if (draft)
+        estimate.notes.push('The source draft duration has not been verified. Approval and budget checks reserve the 45-second upper bound. The service bills the actual draft length.');
+    if (portrait)
+        estimate.notes.push('The estimate reserves one extra second above the audio length rounded up to tenths. Final billing uses the generated video length.');
     if (entry.id === 'gemini-nano-banana-3') {
         estimate.notes.push('Separating layers or extracting multiple objects can return several images. You are billed for the number of images returned.');
     }
@@ -722,7 +823,56 @@ export function calculateRulesEstimate(body, entry, input, options = {}) {
             estimate.notes.push(`${label} is enabled. ${assumption} Each actual search costs ${search.unit_price_amounts.credits} credits (approximately $${search.unit_price_amounts.usd}) at ${ratesOf(scope)}. A single task may perform no searches or multiple searches. Actual search count and search fees are unknown before generation and depend on the task and the model's search strategy.`);
         }
     }
-    return { approval, estimate, amounts, components, parameters: params, shownParameters: shownQuoteParameters(rule, params), requestHashes, rule };
+    const shownParameters = { ...shownQuoteParameters(rule, params) };
+    if (multiLimit || seedance) {
+        if (seedance?.edit) {
+            if (pricingParameters?.first_input_video_seconds === undefined)
+                delete shownParameters.first_input_video_seconds;
+            else
+                shownParameters.first_input_video_seconds = pricingParameters.first_input_video_seconds;
+        }
+        if (pricingParameters?.input_seconds === undefined)
+            delete shownParameters.input_seconds;
+        else
+            shownParameters.input_seconds = pricingParameters.input_seconds;
+    }
+    return { approval, estimate, amounts, components, parameters: params, shownParameters, requestHashes, rule,
+        ...(possibleHoldUC ? { possibleHoldUC } : {}) };
+}
+// Keep an explicit replacement budget accurate at every integral UC boundary.
+// Six decimals round up by less than one UC, even when the USD amount repeats.
+export function remainingNoticeBudget(cap, priorUC) {
+    if (cap === undefined || priorUC === undefined)
+        return;
+    if (priorUC === '0')
+        return cap;
+    const limit = budgetUC(cap);
+    const remaining = limit.n / limit.d - BigInt(priorUC);
+    return remaining > 0n ? totalBudget(remaining * 2n).minimum_total_usd : undefined;
+}
+/** Compare the whole quote once. An incomplete or over-budget estimate has its own handling. */
+export function videoHoldNotice(items, cap, originalBudget) {
+    if (cap === undefined || !items.some(item => item.possibleHoldUC) ||
+        items.some(item => item.estimate.status !== 'estimated'))
+        return;
+    const quoted = items.reduce((sum, item) => sum + BigInt(item.amounts.uc), 0n);
+    const possible = items.reduce((sum, item) => sum + BigInt(item.possibleHoldUC ?? item.amounts.uc), 0n);
+    if (rulesBudgetExceeded(String(quoted), cap) || !rulesBudgetExceeded(String(possible), cap))
+        return;
+    const amounts = amountsForUC(String(possible));
+    const rounded = Number(amounts.usd).toFixed(2);
+    // Replacement quotes compare against the remaining allowance. Keep display rounding out of that check.
+    const remaining = cap.toFixed(2);
+    const limit = originalBudget === undefined ? 'your $' + cap + ' budget'
+        : 'the remaining $' + (Number(remaining) > 0 && Number(remaining) <= originalBudget ? remaining : cap) +
+            ' of your $' + originalBudget + ' budget';
+    const amount = Number(rounded) > cap && (originalBudget === undefined || Number(rounded) > Number(remaining))
+        ? '$' + rounded : amounts.credits + ' credits';
+    const scope = items.length > 1 ? ' for the batch' : '';
+    const flash = items.some(item => item.possibleHoldUC && isSeedance26Flash(item.rule?.model_id));
+    return 'The final charge may exceed ' + limit + '. If the video duration cannot be verified, about ' +
+        amount + ' may be held' + scope + '.' +
+        (flash ? ' Seedance 2.6 Flash may bill 30 seconds of source video if its duration remains unknown. Edits count that duration twice.' : '');
 }
 /** While the platform limits pricing requests, an estimate may use rules read this recently; generation never does. */
 export const RECENT_RULES_MAX_AGE_MS = 10 * 60_000;

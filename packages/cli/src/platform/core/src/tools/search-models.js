@@ -2,6 +2,7 @@
 // Generated from Evolink-AI/evolink-mcp; adapted for direct REST operations. See platform/LICENSE and platform/NOTICE.
 import { z } from 'zod';
 import { loadCatalog } from '../services/model-catalog.js';
+import { textModelHint } from './text-model.js';
 import { formatPrice, startingPrice } from '../services/pricing-client.js';
 import { trackedLink } from '../services/utm.js';
 import { MODEL_SELECTION_GUIDANCE, modelPreference } from '../services/model-recommendations.js';
@@ -108,7 +109,7 @@ export function registerSearchModels(server, config) {
         annotations: { title: 'Search models', ...READ_ONLY },
     }, async ({ type, query, limit, page }) => {
         try {
-            const catalog = await loadCatalog(config);
+            const catalog = await loadCatalog(config, { discovery: true });
             const terms = (query ?? '').toLowerCase().split(/[\s,]+/).filter(Boolean);
             const matches = catalog.entries
                 .filter(entry => type === 'all' || entry.kind === type)
@@ -148,8 +149,9 @@ export function registerSearchModels(server, config) {
                     return parts.join(' · ');
                 }),
             ];
+            const textOnly = matches.length === 0 ? textModelHint(catalog, query) : undefined;
             if (matches.length === 0)
-                lines.push('No model matched. Try fewer or broader keywords, or type "all".');
+                lines.push(textOnly?.guidance ?? 'No model matched. Try fewer or broader keywords, or type "all".');
             else
                 lines.push('', `Next: compare suitable models with get_model. Keyword relevance comes first; platform preferences break ties after price availability. Search order is not a quality or popularity ranking, and a unit starting price is not the task total. ${startingPricesNote(catalog)}`);
             if (shown.some(item => item.match.matchedAlias))
@@ -159,6 +161,7 @@ export function registerSearchModels(server, config) {
             return ok(lines.join('\n'), {
                 models,
                 total_matches: matches.length,
+                ...(textOnly ? { text_model: textOnly } : {}),
                 page, page_size: limit, next_page: page * limit < matches.length ? page + 1 : null,
                 availability_source: 'live_catalog_and_health', ordering: 'keyword_relevance_then_price_availability_then_platform_preference_then_id',
                 ...startingPriceScope(catalog),
