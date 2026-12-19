@@ -17,7 +17,7 @@ const mutants = [
   ['seedance-input-fingerprint', 'src/media.mjs', '...(quote.effective_input ? { effective_input: quote.effective_input } : {}),', ''],
   ['seedance-submit-body', 'src/platform/core/src/tools/generate.js', 'const body = { ...effectiveInput, model: entry.id };', 'const body = { ...input, model: entry.id };'],
   ['seedance-unknown-search', 'src/platform/core/src/services/pricing-rules-estimate.js', 'missing.add(search.parameter)', 'missing.delete(search.parameter)'],
-  ['seedance-edit-duration', 'src/platform/core/src/services/pricing-quote-client.js', "const expectedEditDuration = name === 'duration_seconds' && isSeedanceEdit(entry);", 'const expectedEditDuration = false;'],
+  ['seedance-edit-duration', 'src/platform/core/src/services/pricing-quote-client.js', "const expectedEditDuration = name === 'duration_seconds' && (isSeedanceEdit(entry) || editRoute);", 'const expectedEditDuration = false;'],
   ['error-refusal-evidence', 'src/media.mjs', "&& ['not_submitted', 'rejected'].includes(e.details?.submission_state)", "&& true"],
   // What the API returned is passed on as returned, also in error details (2026-12-10).
   ['error-passthrough-keys', 'src/errors.mjs', 'if (PASSED_ON_KEYS.has(key)) return passedOn(value);', ''],
@@ -100,6 +100,8 @@ const mutants = [
   ['batch-family-resume', 'src/media.mjs', 'const command = eligible ?', "const command = verified.state === 'partial' ?"],
   ['batch-family-refusal', 'src/media.mjs', "const partial = ids.length !== quote.args.inputs.length || !!summary?.rejected_indices.length", 'const partial = false'],
   ['batch-stale-offer', 'src/media.mjs', 'previous.args.pricing_quote.total_uc === child.args.pricing_quote.total_uc &&\n        sameBudget(previous.budget, child.budget)', 'true'],
+  ['batch-video-hold', 'src/media.mjs', 'remainingNoticeBudget(max_cost_usd, prior), max_cost_usd', 'max_cost_usd, max_cost_usd'],
+  ['batch-video-original', 'src/media.mjs', 'remainingNoticeBudget(max_cost_usd, prior), max_cost_usd', 'remainingNoticeBudget(max_cost_usd, prior), undefined'],
   ['batch-stale-budget', 'src/media.mjs', 'sameBudget(previous.budget, child.budget)', 'true'],
   ['batch-zero-send', 'src/media.mjs', 'row?.retired && failure?.code === row.retired.reason', 'false'],
   ['batch-preflight', 'src/media.mjs', '!batchJournal.record && preflight', 'false'],
@@ -166,7 +168,7 @@ const mutants = [
   ['state-replace-windows-only', 'src/state.mjs', "if (process.platform !== 'win32' || !busyReplace.has", 'if (!busyReplace.has'],
   ['state-replace-codes', 'src/state.mjs', '!busyReplace.has(error.code) || attempt', 'attempt'],
   ['state-replace-limit', 'src/state.mjs', 'attempt === 10) throw error;', 'attempt === 11) throw error;'],
-  ['utm-cli-campaign', 'src/api.mjs', "clientName: 'EvoLink CLI', linkCampaign: 'cli',\n", "clientName: 'EvoLink CLI',\n"],
+  ['utm-cli-campaign', 'src/api.mjs', "temporaryCredential: !!this.credentials.token, clientName: 'EvoLink CLI', linkCampaign: 'cli',", "temporaryCredential: !!this.credentials.token, clientName: 'EvoLink CLI',"],
   ['auth-status-offline', 'src/auth.mjs', 'if (!saved?.tokens) return {', 'if (!saved?.tokens || saved.expires_at <= Date.now()) return {'],
   ['login-update-advice', 'src/auth.mjs', 'if (advice) progress(advice);', 'if (false) progress(advice);'],
   ['login-update-isolation', 'src/auth.mjs', 'const updating = update?.().catch(() => undefined);', 'const updating = update?.();'],
@@ -234,13 +236,13 @@ const mutants = [
   ['quote-intent-recheck', 'src/media.mjs', 'const current = await this.refreshable(intentId);', 'const current = before;'],
   ['quote-intent-version', 'src/media.mjs', "requireThat(current.id === before.id, 'quote_refresh_conflict',", "requireThat(true, 'quote_refresh_conflict',"],
   ['quote-intent-request-id', 'src/media.mjs', 'client_request_id: current.client_request_id, refreshed_from: current.id', 'refreshed_from: current.id'],
-  ['quote-intent-shared-lock', 'src/media.mjs', 'return this.state.lock(`quote-${intentId}`, async () => {', 'return this.state.lock(`quote-${id}`, async () => {'],
+  ['quote-intent-shared-lock', 'src/media.mjs', 'return this.state.lock(`quote-${lock}`, async () => {', 'return this.state.lock(`quote-${id}`, async () => {'],
   ['quote-intent-first-check', 'src/media.mjs', 'const before = await this.state.lock(lock, () => this.refreshable(intentId));', 'const before = await this.load(id);'],
   ['quote-intent-incomplete', 'src/media.mjs', "if (!intent) throw new CliError('quote_refresh_incomplete',", "if (false) throw new CliError('quote_refresh_incomplete',"],
   ['quote-intent-supersede-mark', 'src/media.mjs', "await this.state.write('quotes', current.id, { ...current, state: 'superseded', superseded_by: next.id });", ''],
   ['quote-intent-active-task', 'src/media.mjs', "if (active?.task_id) throw new CliError('quote_superseded',", "if (false) throw new CliError('quote_superseded',"],
   ['quote-intent-active-recovery', 'src/media.mjs', "if (RECOVERABLE.includes(active?.state)) throw new CliError('quote_superseded',", "if (false) throw new CliError('quote_superseded',"],
-  ['quote-intent-refresh-recovery', 'src/media.mjs', ": RECOVERABLE.includes(active.state) ? { recovery:", ': false ? { recovery:'],
+  ['quote-intent-refresh-recovery', 'src/media.mjs', ": !isBatch(active) && RECOVERABLE.includes(active.state) ? { recovery:", ': false ? { recovery:'],
   // The vendored core prices Midjourney settings from model_params and promptless V7 edits as fast.
   ['mj-quote-nested-read', 'src/platform/core/src/services/pricing-quote-client.js', ': nestedSpec[key] ? nestedInput[key] : undefined', ': undefined'],
   ['mj-quote-prompt-present', 'src/platform/core/src/services/pricing-quote-client.js', "typeof input.prompt === 'string' && effectiveMjV7EditPrompt(input.prompt) !== ''", 'true'],
@@ -283,7 +285,7 @@ const mutants = [
   ['ad-refresh-hook-saved', 'src/ad-refresh.mjs', 'if (clip.video_url) targets.push', 'if (false) targets.push'],
   ['ad-refresh-failed-download', 'src/ad-refresh.mjs', "!failures.includes(index)", "true"],
   ['ad-refresh-failed-batch', 'src/ad-refresh.mjs', "row.status === 'failed'", "false"],
-  ['ad-refresh-download-version', 'src/ad-refresh.mjs', 'v.version === index', 'v.version === 1'],
+  ['ad-refresh-download-version', 'src/ad-refresh.mjs', '.find(v => v.version === index)', '.find(v => v.version === 1)'],
   ['ad-refresh-end-card-optional', 'src/ad-refresh.mjs', 'first === undefined ? second === undefined : validLine(first)', 'validLine(first)'],
   ['ad-refresh-end-card-line2-alone', 'src/ad-refresh.mjs', 'first === undefined ? second === undefined', 'first === undefined ? true'],
   ['ad-refresh-end-card-mode', 'src/ad-refresh.mjs', "mode === 'hook_and_end_card' || (first === undefined && second === undefined)", 'true'],
@@ -321,6 +323,17 @@ const mutants = [
 
 // Mutants of the update, login, local-wait and quote-refresh changes run only the test that covers them, which keeps the CI matrix fast.
 const PATTERNS = {
+  ...Object.fromEntries(['approval-price-rise', 'approval-input-change', 'approval-same-price-refused',
+    'approval-lower-price-refused', 'approval-rules-version-refused', 'approval-account-same-price-refused',
+    'approval-fingerprint-unchecked'].map(name => [name, '^seed 20261015:|^a quote holds for 24 hours'])),
+  'approval-resume-allows-price-rise': '^tasks resume follows',
+  'approval-resume-refusal-code': '^tasks resume follows',
+  'recovery-window': '^tasks resume replays',
+  'recovery-window-boundary': '^tasks resume replays',
+  'recovery-window-origin': '^tasks resume replays',
+  'direct-skip-flag': '--skip-estimate|^a direct submission',
+  'direct-estimates': '--skip-estimate|^a direct submission',
+  'direct-options-need-skip': '--skip-estimate|^the CLI reads a batch',
   'approval-resume-allows-expired': 'tasks resume follows the same rule',
   'approval-generate-allows-expired': 'a quote submits before its expiry|a quote holds for 24 hours',
   'approval-resume-batch-allows-price-rise': 'a partly submitted batch|a higher replacement estimate',
@@ -369,6 +382,8 @@ const PATTERNS = {
   'batch-unknown-command': 'a lost batch receipt',
   'batch-never-resubmit': 'a batch submits its inputs together',
   'batch-stale-offer': 'replacement rotation: repriced',
+  'batch-video-hold': 'replacement video hold',
+  'batch-video-original': 'replacement video hold',
   'batch-stale-budget': 'replacement recovery: history',
   'batch-zero-send': 'replacement recovery: spent',
   'batch-preflight': 'replacement recovery: unavailable',
@@ -412,7 +427,25 @@ const PATTERNS = {
 };
 
 let killed = 0;
-const selected = process.env.EVOLINK_MUTATION_ONLY ? mutants.filter(item => item[0] === process.env.EVOLINK_MUTATION_ONLY) : mutants;
+// Validate the entire manifest before spawning the first test, including when CI runs a shard.
+const sources = new Map();
+const names = new Set();
+const problems = [];
+for (const [name, file, before, after] of mutants) {
+  if (names.has(name)) problems.push('Duplicate mutation: ' + name);
+  names.add(name);
+  if (!sources.has(file)) sources.set(file, await fs.readFile(path.join(packageRoot, file), 'utf8'));
+  const count = sources.get(file).split(before).length - 1;
+  if (count !== 1 || before === after) problems.push(name + ' in ' + file + ': ' + count + ' targets');
+}
+if (problems.length) throw new Error(problems.join('\n'));
+const shard = process.env.EVOLINK_MUTATION_SHARD ?? '1/1';
+const [part, total] = shard.split('/').map(Number);
+if (!/^[1-9]\d*\/[1-9]\d*$/.test(shard) || part > total || total > mutants.length ||
+    (process.env.EVOLINK_MUTATION_ONLY && total !== 1)) throw new Error('Invalid mutation shard');
+const selected = mutants.filter(([name], i) => process.env.EVOLINK_MUTATION_ONLY
+  ? name === process.env.EVOLINK_MUTATION_ONLY : i % total === part - 1);
+console.log('Mutation shard ' + shard + ': ' + selected.length + ' of ' + mutants.length);
 if (!selected.length) throw new Error('Unknown mutation name');
 for (const [name, file, before, after] of selected) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'evolink-mutant-'));
@@ -457,8 +490,9 @@ for (const [name, file, before, after] of selected) {
     const selection = PATTERNS[name] ? [`--test-name-pattern=${PATTERNS[name]}`] : [];
     const run = spawnSync(process.execPath, ['--test', ...selection, ...tests], { cwd: home, encoding: 'utf8', timeout: process.platform === 'win32' ? 120_000 : 60_000 });
     const output = `${run.stdout || ''}\n${run.stderr || ''}`;
-    const asserted = !name.startsWith('batch-family-') || /ERR_ASSERTION|AssertionError/.test(output);
-    if (asserted && run.status > 0 && !run.error && /not ok \d+|✖ /.test(output) && !output.includes('SyntaxError:')) { killed++; console.log(`DETECTED ${name}`); }
+    const needsAssertion = name.startsWith('batch-video-') || name.startsWith('batch-family-') || name === 'quote-intent-shared-lock' || name === 'quote-intent-refresh-recovery';
+    const asserted = !needsAssertion || /ERR_ASSERTION|AssertionError/.test(output);
+    if (asserted && run.status > 0 && !run.error && /not ok \d+|✖ /.test(output) && !/SyntaxError:|ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND/.test(output)) { killed++; console.log(`DETECTED ${name}`); }
     else { console.error(`${run.error || run.signal ? 'INCONCLUSIVE' : 'SURVIVED'} ${name} (status=${run.status}, signal=${run.signal}, error=${run.error?.code || 'none'})\n${output.slice(-2000)}`); process.exitCode = 1; }
   } finally { await fs.rm(home, { recursive: true, force: true }); }
 }

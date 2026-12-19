@@ -4,14 +4,16 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { requestAccountQuote } from './api-client.js';
 import { getPricingRules, PricingMoney } from './pricing-rules-client.js';
-import { isSeedanceEdit } from './seedance-input.js';
+import { flashAssetIssue, isSeedance26Flash, isSeedanceEdit } from './seedance-input.js';
 import { searchUsage } from './search-usage.js';
 import { effectiveMjV7EditPrompt } from './mj-prompt.js';
 import { CONSERVATIVE_QUOTE_PARAMETERS, derivedQuoteParameter, derivedUsage, isRuleDefaultWord } from './pricing-derived.js';
 const decimal = z.string().max(64).regex(/^(?:0|[1-9]\d*)(?:\.\d+)?$/);
 const identifier = z.string().min(1).max(128).regex(/^[A-Za-z0-9._:-]+$/);
 const rational = z.string().max(128).regex(/^(?:0|[1-9]\d*)(?:\.\d+|\/[1-9]\d*)?$/);
-export const QuoteParameters = z.record(z.string().min(1).max(100), z.union([z.string().max(128), z.number().finite(), z.boolean()]))
+export const QuoteParameters = z.record(z.string().min(1).max(100), z.union([z.string().max(128), z.number().finite(), z.boolean(),
+    z.array(z.number().finite().positive()).min(2).max(10)]))
+    .refine(value => Object.entries(value).every(([key, v]) => !Array.isArray(v) || key === 'input_seconds'), 'Only input_seconds accepts a list of clip lengths.')
     .refine(value => Object.keys(value).length <= 100, 'At most 100 pricing parameters are allowed.');
 const Component = z.object({ id: identifier, role: identifier, dimension: identifier, sku_id: identifier,
     quantity: rational, billed_quantity: rational, unit: identifier, unit_price: decimal, subtotal: decimal,
@@ -105,6 +107,146 @@ const aliases = { duration_seconds: ['duration'], output_seconds: ['duration'], 
 const measured = /(?:tokens|input_seconds|output_seconds|source_output_seconds|first_input_video_seconds|search_count)$/;
 /** A rule parameter that measures usage (tokens, seconds, searches, a derived rate) rather than a setting. */
 export const isUsageParameter = (model, name) => measured.test(name) || derivedUsage(model, name);
+// One media_seconds value cannot describe several clips. Never infer a sum from the longest clip.
+// Bounds are gateway precharge limits, independent of catalog defaults.
+const multiVideoLimits = new Map([
+    ['kling-v4-reference-to-video', 30], ['kling-v4-flash-reference-to-video', 20],
+    ['pixverse-v7-reference-to-video', 30], ['muse-video-2-video-edit', 34],
+]);
+// Use the canonical route, not a documentation alias. Standard 2.5/2.6 accept up to ten clips.
+export function seedanceVideoPolicy(model) {
+    if (model === 'seedance-2.6-flash-video-edit' || model === 'seedance-2.6-flash-video-extend') {
+        return { limit: 30, maxItems: 1, edit: model.endsWith('video-edit') };
+    }
+    if (/^seedance-2\.0-(?:(?:fast|mini)-)?reference-to-video$/.test(model)) {
+        return { limit: 15, maxItems: 3, edit: false };
+    }
+    if (/^seedance-2\.[56]-(?:flash-)?(?:reference-to-video|video-edit|video-extend)$/.test(model)) {
+        return { limit: 30, maxItems: model.includes('-flash-') ? 5 : 10, edit: model.endsWith('video-edit') };
+    }
+    return undefined;
+}
+const isAsset = (url) => typeof url === 'string' && /^asset:\/\//i.test(url.trim());
+export function multipleVideoLimit(model, input) {
+    const videos = input.video_urls;
+    if (!Array.isArray(videos) || videos.length <= 1)
+        return undefined;
+    return seedanceVideoPolicy(model)?.limit ?? multiVideoLimits.get(model);
+}
+// The gateway adds all measured input durations. For edits it also reserves output using the first
+// video. A single media_seconds value cannot describe multiple videos. Asset URLs cannot be probed.
+function seedanceClipSeconds(policy, videos, declared, pricing, media) {
+    const { limit, maxItems, edit } = policy;
+    if (videos.length > maxItems)
+        fail('invalid_quote_parameter', maxItems === 1 ? 'Provide exactly one video for this model.'
+            : 'Provide at most ' + maxItems + ' clips for this model.', 'video_urls');
+    if (!declared.has('input_seconds') || (edit && (!declared.has('first_input_video_seconds') || !declared.has('duration_seconds')))) {
+        fail('pricing_rules_unavailable', 'Refresh the pricing rules for the input videos.', 'input_seconds');
+    }
+    const clips = pricing.input_seconds;
+    let total = limit, first = limit;
+    if (clips !== undefined && videos.length > 1) {
+        if (!Array.isArray(clips) || clips.length !== videos.length ||
+            !clips.every((value, index) => typeof value === 'number' && Number.isFinite(value) && value >= (edit && index === 0 ? 4 : 2))) {
+            fail('invalid_quote_parameter', 'Provide one exact duration per video_urls item in order. Clips must be at least 2 seconds, and the first video of an edit at least 4 seconds.', 'input_seconds');
+        }
+        if (media !== undefined)
+            fail('conflicting_quote_parameter', 'Use the clip lengths without media_seconds.', 'media_seconds');
+        const sum = clips.reduce((a, b) => a + b, 0);
+        if (sum > limit)
+            fail('invalid_quote_parameter', 'Input videos must total at most ' + limit + ' seconds.', 'input_seconds');
+        if (edit && pricing.first_input_video_seconds !== undefined && Number(pricing.first_input_video_seconds) !== clips[0]) {
+            fail('conflicting_quote_parameter', 'The first video length must match input_seconds[0]. Omit first_input_video_seconds.', 'first_input_video_seconds');
+        }
+        if (!videos.some(isAsset))
+            total = sum;
+        if (!isAsset(videos[0]))
+            first = clips[0];
+    }
+    else if (Array.isArray(clips)) {
+        fail('invalid_quote_parameter', 'Use a single duration for one clip.', 'input_seconds');
+    }
+    return { pricing: { ...pricing, input_seconds: total, ...(edit ? { first_input_video_seconds: first } : {}) }, media: undefined };
+}
+export function seedanceVideoReservation(model, input) {
+    const videos = input.video_urls;
+    if (Array.isArray(videos) && (videos.length > 1 || videos.some(isAsset)))
+        return seedanceVideoPolicy(model);
+    return undefined;
+}
+// GroAPI service.MuseVideo2BillableSegmentSeconds rounds each clip before summation.
+function museClipSeconds(seconds) {
+    const whole = Math.floor(seconds);
+    return seconds - whole <= 0.1 + 1e-9 ? whole : Math.ceil(seconds);
+}
+function videoSeconds(model, input, declared, pricing, media) {
+    const policy = seedanceVideoReservation(model, input);
+    if (policy)
+        return seedanceClipSeconds(policy, input.video_urls, declared, pricing, media);
+    const limit = multipleVideoLimit(model, input);
+    const clips = pricing.input_seconds;
+    if (limit === undefined) {
+        if (Array.isArray(clips))
+            fail('invalid_quote_parameter', 'This input requires a single input_seconds value.', 'input_seconds');
+        if ((model === 'kling-v4-reference-to-video' || model === 'kling-v4-flash-reference-to-video')
+            && Array.isArray(input.video_urls) && input.video_urls.length === 1 && (media !== undefined || clips !== undefined)) {
+            if (media !== undefined && clips !== undefined && Number(clips) !== media) {
+                fail('conflicting_quote_parameter', 'input_seconds differs from media_seconds.', 'input_seconds');
+            }
+            const seconds = media ?? Number(clips), cap = multiVideoLimits.get(model);
+            if (!Number.isFinite(seconds) || seconds < 3 - 0.05 || seconds > cap + 0.05) {
+                fail('invalid_quote_parameter', 'Kling requires a clip between 3 and ' + cap + ' seconds.', 'input_seconds');
+            }
+            if (seconds > cap)
+                return { pricing: { ...pricing, input_seconds: cap }, media: undefined };
+        }
+        if ((model === 'muse-video-2-video-edit' || model === 'muse-video-2-video-extend') && (media !== undefined || clips !== undefined)) {
+            if (media !== undefined && clips !== undefined && Number(clips) !== media) {
+                fail('conflicting_quote_parameter', 'input_seconds differs from media_seconds.', 'input_seconds');
+            }
+            const seconds = media ?? Number(clips);
+            if (!Number.isFinite(seconds) || seconds < 4 || seconds > 30)
+                fail('invalid_quote_parameter', 'Muse input must be 4–30 seconds.', 'media_seconds');
+            const rounded = museClipSeconds(seconds);
+            return clips === undefined ? { pricing, media: rounded } : { pricing: { ...pricing, input_seconds: rounded }, media: undefined };
+        }
+        return { pricing, media };
+    }
+    if (!declared.has('input_seconds'))
+        fail('pricing_rules_unavailable', 'Refresh pricing to include all video clips.', 'input_seconds');
+    const count = input.video_urls.length;
+    if (count > 5)
+        fail('invalid_quote_parameter', 'Provide at most five clips.', 'video_urls');
+    if (clips === undefined)
+        return { pricing: { ...pricing, input_seconds: limit }, media: undefined };
+    if (!Array.isArray(clips) || clips.length !== count || !clips.every(s => typeof s === 'number' && Number.isFinite(s) && s > 0)) {
+        fail('invalid_quote_parameter', 'Provide one duration in seconds per video_urls item, in order, as pricing_parameters.input_seconds, or omit it to reserve the maximum.', 'input_seconds');
+    }
+    if (media !== undefined)
+        fail('conflicting_quote_parameter', 'Use the clip lengths without media_seconds.', 'media_seconds');
+    const sum = clips.reduce((a, b) => a + b, 0);
+    const muse = model === 'muse-video-2-video-edit';
+    if (muse && (clips.some(s => s < 4) || sum > 30 + 1e-9))
+        fail('invalid_quote_parameter', 'Muse clips must each be at least 4 seconds and total at most 30 seconds.', 'input_seconds');
+    if (model.startsWith('kling-v4-')) {
+        // The gateway tolerates 50 ms of container padding but never bills above the limit.
+        if (clips.some(seconds => seconds < 3 - 0.05) || sum > limit + 0.05) {
+            fail('invalid_quote_parameter', 'Kling requires at least 3 seconds per clip and a combined length of at most ' + limit + ' seconds.', 'input_seconds');
+        }
+        return { pricing: { ...pricing, input_seconds: Math.min(sum, limit) }, media: undefined };
+    }
+    const seconds = muse ? clips.reduce((a, b) => a + museClipSeconds(b), 0)
+        : model === 'pixverse-v7-reference-to-video' ? Math.min(30, sum) : sum;
+    return { pricing: { ...pricing, input_seconds: seconds }, media: undefined };
+}
+// The edit routes use -1 to select editing, with a separate first-video duration rule.
+export function seedanceEditRoute(model) {
+    return /^seedance-2\.[56]-(?:flash-)?video-edit$/.test(model);
+}
+export function automaticSeedance(model, duration) {
+    return String(duration) === '-1' && !isSeedance26Flash(model)
+        && /^seedance-2\.[56]-(?:flash-)?(?:(?:text|image|reference)-to-video|video-extend)$/.test(model);
+}
 /** Map only declared billing parameters. Prompts and asset URLs stay in generation input. */
 export function prepareQuoteParameters(rule, entry, input, pricingParameters = {}, mediaSeconds, allowMissingUsage = false) {
     const declared = new Map((rule.parameters ?? []).map(p => [p.name, p]));
@@ -122,15 +264,47 @@ export function prepareQuoteParameters(rule, entry, input, pricingParameters = {
     const documented = (key) => entry.spec?.params[key] ?? nestedSpec[key];
     const given = (key) => input[key] !== undefined ? input[key] : nestedSpec[key] ? nestedInput[key] : undefined;
     const model = entry.id ?? '';
+    const asset = flashAssetIssue(model, input);
+    if (asset)
+        fail('invalid_quote_parameter', asset.problem, asset.param);
+    if (isSeedance26Flash(model) && !seedanceEditRoute(model) && String(input.duration) === '-1') {
+        fail('invalid_quote_parameter', 'Use a whole duration from 4 to 30 seconds for this Flash model.', 'duration');
+    }
+    if (/^seedance-2\.6-(?:(?:text|image|reference)-to-video|video-edit|video-extend)$/.test(model)
+        && input.content_filter === false && !declared.has('content_filter')) {
+        fail('pricing_rules_unavailable', 'Refresh pricing to include the content filter setting.', 'content_filter');
+    }
+    const video = videoSeconds(model, input, declared, pricingParameters, mediaSeconds);
+    pricingParameters = video.pricing;
+    mediaSeconds = video.media;
+    const kling = /^kling-v4-(?:flash-)?(?:text-to-video|image-to-video|reference-to-video|video-edit)$|^kling-v4\.5-preview-(?:text-to-video|image-to-video)$/.test(model);
+    const auto = kling && input.duration === 'auto';
+    if (auto && !model.endsWith('video-edit') && !declared.has('duration_auto')) {
+        fail('pricing_rules_unavailable', 'Refresh pricing to quote automatic duration.', 'duration');
+    }
+    const smartSeedance = automaticSeedance(model, input.duration);
+    const hasSmartVideo = smartSeedance && Array.isArray(input.video_urls) && input.video_urls.length > 0;
+    if (smartSeedance && (!declared.has('duration') || !declared.has('duration_seconds') || (hasSmartVideo && !declared.has('input_seconds')))) {
+        fail('pricing_rules_unavailable', 'Refresh the Seedance rules to include automatic duration and video inputs.', 'duration');
+    }
+    const editRoute = seedanceEditRoute(model);
+    if (editRoute && ['input_seconds', 'first_input_video_seconds', 'duration_seconds'].some(name => !declared.has(name))) {
+        fail('pricing_rules_unavailable', 'Refresh the Seedance editing rules to include the first video duration.', 'first_input_video_seconds');
+    }
+    const hasEditReferences = kling && model.endsWith('video-edit') && Array.isArray(input.reference_video_urls) && input.reference_video_urls.length > 0;
+    if (hasEditReferences && !declared.has('reference_video_seconds')) {
+        fail('pricing_rules_unavailable', 'Refresh pricing to include the reference videos.', 'reference_video_urls');
+    }
     const usage = (key) => isUsageParameter(model, key);
     for (const [name, p] of declared) {
         const search = searches.find(item => item.parameter === name);
         // A declared duration and duration_seconds have different meanings (smart duration).
-        // A Seedance 2.5 or 2.5 Flash video edit's duration=-1 is an operation setting, never expected output seconds.
-        const expectedEditDuration = name === 'duration_seconds' && isSeedanceEdit(entry);
+        // A Seedance 2.5 or 2.6 video edit's duration=-1 is an operation setting, never expected output seconds.
+        const expectedEditDuration = name === 'duration_seconds' && (isSeedanceEdit(entry) || editRoute);
         const generationNames = [name, ...(aliases[name] ?? []).filter(alias => !declared.has(alias) && !(expectedEditDuration && alias === 'duration'))];
         // A documented word for the rule's own default (Kling 4.0 edit duration "auto") prices as that default.
-        const asRule = (value) => isRuleDefaultWord(model, name, value) ? p.default ?? value : value;
+        const asRule = (value) => (auto && !model.endsWith('video-edit') && name === 'duration_seconds' && value === 'auto') || isRuleDefaultWord(model, name, value)
+            ? p.default ?? value : value;
         const supplied = generationNames.map(given).filter(value => value !== undefined).map(asRule);
         if (supplied.some(value => String(value) !== String(supplied[0]))) {
             fail('conflicting_quote_parameter', `Conflicting generation values for ${name}.`, name);
@@ -147,6 +321,10 @@ export function prepareQuoteParameters(rule, entry, input, pricingParameters = {
                 [value, origin] = [candidate, from];
         };
         // A promptless Midjourney V7 edit runs and bills as fast whatever speed was requested.
+        if (kling && name === 'duration_auto')
+            fill(auto, 'service');
+        if (kling && name === 'reference_video_seconds' && !hasEditReferences)
+            fill(0, 'service');
         if (value === undefined && name === 'prompt_present')
             fill(typeof input.prompt === 'string' && effectiveMjV7EditPrompt(input.prompt) !== '', 'service');
         // Some rule parameters come from differently named request fields, as the gateway pre-deducts them.
@@ -181,8 +359,18 @@ export function prepareQuoteParameters(rule, entry, input, pricingParameters = {
         // media_seconds describes measured input length, never an unknown generated output.
         if (value === undefined && name === 'input_seconds' && mediaSeconds !== undefined)
             fill(mediaSeconds, 'caller');
-        if (value === undefined && name === 'first_input_video_seconds' && mediaSeconds !== undefined)
+        if (value === undefined && name === 'first_input_video_seconds' && mediaSeconds !== undefined
+            && !(editRoute && Array.isArray(input.video_urls) && input.video_urls.length > 1))
             fill(mediaSeconds, 'caller');
+        if (smartSeedance && name === 'duration_seconds')
+            fill(30, 'service');
+        if (smartSeedance && name === 'input_seconds') {
+            // The gateway bills at least the output length for a video input. The non-video multiplier differs.
+            fill(hasSmartVideo ? 30 : 0, 'service');
+            if ((Number(value) > 0) !== hasSmartVideo) {
+                fail('conflicting_quote_parameter', 'Input seconds must match the presence of input videos.', name);
+            }
+        }
         if (value === undefined && ['output_seconds', 'duration_seconds'].includes(name) && mediaSeconds !== undefined && entry.spec && !entry.spec.params.duration && !declared.has('duration') && entry.spec?.constraints?.outputDuration !== 'unknown')
             fill(mediaSeconds, 'caller');
         if (value === undefined && name === 'duration_seconds' && declared.has('duration') && String(input.duration ?? pricingParameters.duration ?? entry.spec?.params.duration?.default ?? declared.get('duration')?.default) === '-1') {
@@ -194,6 +382,11 @@ export function prepareQuoteParameters(rule, entry, input, pricingParameters = {
             if (allowMissingUsage)
                 continue;
             fail('quote_usage_required', `Provide expected generated ${name} in pricing_parameters.`, name);
+        }
+        if (hasEditReferences && name === 'reference_video_seconds' && !(Number(value) > 0)) {
+            if (value === undefined && allowMissingUsage)
+                continue;
+            fail('quote_usage_required', 'Provide total reference video seconds separately in pricing_parameters.reference_video_seconds.', name);
         }
         if (value === undefined && !usage(name)) {
             const defaults = generationNames.map(key => documented(key)?.default).filter(v => v !== undefined).map(asRule);
@@ -257,6 +450,13 @@ export function prepareQuoteParameters(rule, entry, input, pricingParameters = {
             fail('conflicting_quote_parameter', `${name} must be zero when ${search.input_parameter} is not enabled.`, name);
         }
         parameters[name] = value;
+    }
+    if (editRoute) {
+        const first = Number(parameters.first_input_video_seconds), total = Number(parameters.input_seconds);
+        const single = Array.isArray(input.video_urls) && input.video_urls.length === 1;
+        if (total === 0 || first > total || (single && first > 0 && first < total)) {
+            fail('conflicting_quote_parameter', 'Use the exact length of the first clip and the combined length of all input videos.', 'first_input_video_seconds');
+        }
     }
     return parameters;
 }

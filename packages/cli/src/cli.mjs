@@ -136,7 +136,8 @@ with the same request ID within 23 hours, while the quote holds.
 Workflows (for example ad-rebuild) need the login: their rules and video reads come
 from the EvoLink MCP service named by --server. video analyze is charged to the account;
 the same command repeated within 24 hours returns the first result without a new charge.
-Spending caps protect the estimate at submission, not final settlement.
+--max-cost-usd checks the estimate. A budget risk notice appears only if the estimate fits but a possible hold exceeds the budget. The final charge may also exceed it.
+Use --strict-budget on generate or tasks resume to pause when a guaranteed limit is required.
 Ctrl-C stops local waiting; submitted tasks continue on EvoLink.
 `;
 
@@ -149,7 +150,7 @@ const OPTIONS = Object.fromEntries(['server', 'api-url', 'files-url', 'previous-
   'reference', 'product', 'character', 'resolution', 'locale', 'after', 'section', 'run', 'seconds', 'keyframes', 'quality', 'aspect-ratio', 'creator-images', 'step', 'purpose', 'target-file', 'attempt'].map(k => [k, { type: 'string' }]));
 OPTIONS.photo = { type: 'string', multiple: true };
 OPTIONS['hook-style'] = { type: 'string', multiple: true };
-for (const k of ['json', 'token-stdin', 'no-browser', 'replace-modified', 'confirm', 'skip-estimate', 'wait', 'all', 'resume', 'help', 'version']) OPTIONS[k] = { type: 'boolean' };
+for (const k of ['json', 'token-stdin', 'no-browser', 'replace-modified', 'confirm', 'strict-budget', 'skip-estimate', 'wait', 'all', 'resume', 'help', 'version']) OPTIONS[k] = { type: 'boolean' };
 
 function number(value, name, min, max, integer = false) {
   if (value === undefined) return undefined;
@@ -169,8 +170,8 @@ export function validateCommand(args, options) {
     usage: [1, 'since', 'until', 'type', 'model', 'max-pages'],
     estimate: [1, 'run', 'step', 'model', 'input', 'input-file', 'inputs-file', 'prompt', 'media-seconds', 'max-cost-usd', 'pricing-source', 'pricing-parameters', 'refresh-quote'],
     ...Object.fromEntries(['image', 'video', 'audio'].map(type => [`generate ${type}`, [2, 'quote', 'confirm', 'wait', 'timeout',
-      'skip-estimate', 'approve-total-usd', 'run', 'step', 'model', 'input', 'input-file', 'inputs-file', 'prompt', 'media-seconds', 'pricing-parameters', 'max-cost-usd']])),
-    'tasks get': [3], 'tasks wait': [3, 'timeout'], 'tasks batch': [2, 'ids'], 'tasks list': [2, 'type', 'status', 'since', 'until', 'model', 'page', 'limit'], 'tasks resume': [2, 'quote'],
+      'skip-estimate', 'strict-budget', 'approve-total-usd', 'run', 'step', 'model', 'input', 'input-file', 'inputs-file', 'prompt', 'media-seconds', 'pricing-parameters', 'max-cost-usd']])),
+    'tasks get': [3], 'tasks wait': [3, 'timeout'], 'tasks batch': [2, 'ids'], 'tasks list': [2, 'type', 'status', 'since', 'until', 'model', 'page', 'limit'], 'tasks resume': [2, 'quote', 'strict-budget'],
     upload: [2, 'upload-path'], 'uploads get': [3], download: [2, 'output', 'index', 'all', 'output-dir', 'template', 'resume'],
     'skills install': [2, 'agent', 'replace-modified'], 'skills status': [2, 'agent'], doctor: [1, 'agent'],
     'ad-refresh quote': [2, 'ad', 'photo', 'mode', 'versions', 'language', 'selling-points', 'recipient', 'end-card-line1', 'end-card-line2',
@@ -186,6 +187,8 @@ export function validateCommand(args, options) {
   requireThat(route && args.length === route[0], 'unknown_command', 'Unknown command or argument count. Run evolink --help.');
   const allowed = new Set(['json', 'server', 'api-url', 'files-url', 'token-stdin', ...route.slice(1)]);
   requireThat(Object.keys(options).every(k => allowed.has(k)), 'invalid_option', 'An option does not apply to this command. Run evolink --help.');
+  requireThat(!options['strict-budget'], 'strict_budget_unavailable',
+    'Submission paused. Temporary holds and final charges cannot be guaranteed to stay within a budget. No new request was submitted. Keep the limit unless the user explicitly accepts this risk.');
   if (options.agent !== undefined) validateAgent(options.agent);
   if (options.timeout !== undefined) number(options.timeout, 'timeout', command === 'setup' || command === 'auth' ? 30 : 1,
     command === 'setup' || command === 'auth' ? 900 : 86400, true);

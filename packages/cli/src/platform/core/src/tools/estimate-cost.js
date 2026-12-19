@@ -3,18 +3,19 @@
 import { z } from 'zod';
 import { getCredits } from '../services/api-client.js';
 import { MAX_BATCH_ITEMS, batchTotal } from '../services/batch-generation.js';
-import { aliasResolution, resolveModel, suggestModels } from '../services/model-catalog.js';
+import { ambiguousModels, aliasResolution, resolveModel, suggestModels } from '../services/model-catalog.js';
 import { formatIssues, validateInput } from '../services/param-validator.js';
 import { formatEstimateRange } from '../services/pricing-client.js';
 import { PricingRulesError, reusablePricingRules } from '../services/pricing-rules-client.js';
 import { QuoteError, QuoteParameters, quoteErrorAt, quoteErrorFields } from '../services/pricing-quote-client.js';
-import { accountFallbackNote, accountPricingStatus, accountRulesAccess, calculateRulesEstimate, createRulesEstimate, readPricingRulesFor, recentRulesNote } from '../services/pricing-rules-estimate.js';
+import { accountFallbackNote, accountPricingStatus, accountRulesAccess, calculateRulesEstimate, createRulesEstimate, readPricingRulesFor, recentRulesNote, videoHoldNotice } from '../services/pricing-rules-estimate.js';
 import { qwenTTSInput } from '../services/qwen-tts-tokens.js';
 import { prepareSeedanceInput } from '../services/seedance-input.js';
-import { API_KEYS_URL, MCP_CONSOLE_URL, MCP_KEY_NAME, TOP_UP_URL } from '../services/http-policy.js';
+import { monotonicNow, API_KEYS_URL, MCP_CONSOLE_URL, MCP_KEY_NAME, TOP_UP_URL } from '../services/http-policy.js';
 import { trackedLink } from '../services/utm.js';
-import { currentCredentialMode } from '../request-context.js';
+import { currentCredentialMode, currentRequestCredentials } from '../request-context.js';
 import { MEDIA_SECONDS_DESCRIPTION, MEDIA_SECONDS_MAX, READ_ONLY, dailyLimitOf, errorResult, failure, money, ok, retryText } from './shared.js';
+import { textModelRefusal } from './text-model.js';
 import { pricingCallLimitReached } from '../services/pricing-call-limit.js';
 import { catalogIdOf } from '../services/public-model-ids.js';
 export function registerEstimateCost(server, config) {
@@ -36,10 +37,12 @@ export function registerEstimateCost(server, config) {
                 .describe(`Several inputs for this model (1–${MAX_BATCH_ITEMS}), each as you will pass it in the generate tool's inputs, in the same order. Returns each input's estimate, the total and one pricing_quote that approves the whole batch. media_seconds and pricing_parameters apply to every input. Pass input or inputs, not both.`),
             pricing_source: z.enum(['pricing_rules', 'account', 'public_reference']).default('pricing_rules').describe('Estimates always evaluate the published full pricing rules; pricing_scope in the result says whether the rates are the account\'s own or the public default ones. The old account/public_reference values are compatibility aliases and choose nothing; neither requests a backend account quote.'),
             pricing_parameters: QuoteParameters.optional().describe('Measured or explicitly expected usage declared by the pricing policy, such as input_seconds or search_count. Missing enabled-search counts produce a zero-search partial subtotal and per-search rates. GPT Image token models do not use token counts here: their reference price comes from the input. Do not invent counts, include prices/prompts, or treat expected counts as execution limits.'),
+            max_cost_usd: z.number().positive().max(10_000).optional()
+                .describe('Only a budget the user actually set, for one input or the entire batch. Pass it again when generating.'),
             media_seconds: z.number().positive().max(MEDIA_SECONDS_MAX).optional().describe(MEDIA_SECONDS_DESCRIPTION),
         },
         annotations: { title: 'Estimate cost', ...READ_ONLY },
-    }, async ({ model, input, inputs, media_seconds: mediaSeconds, pricing_source: pricingSource, pricing_parameters: pricingParameters }) => {
+    }, async ({ model, input, inputs, max_cost_usd: budget, media_seconds: mediaSeconds, pricing_source: pricingSource, pricing_parameters: pricingParameters }) => {
         try {
             if (inputs !== undefined && input !== undefined)
                 return failure('Pass input for one generation or inputs for a batch, not both. No estimate was created.', {
@@ -47,6 +50,12 @@ export function registerEstimateCost(server, config) {
                 });
             const { catalog, entry } = await resolveModel(model, config, { fresh: true, allowStale: false, skipPricing: true });
             if (!entry) {
+                const matches = ambiguousModels(catalog, model);
+                if (matches.length)
+                    return failure('This alias matches multiple models. Choose a specific model ID from ' + matches.join(', ') + '. Nothing was submitted or charged.', { error: { category: 'invalid_request', param: 'model' }, suggestions: matches, charged: 'no' });
+                const textOnly = textModelRefusal(catalog, model);
+                if (textOnly)
+                    return textOnly;
                 const suggestions = suggestModels(catalog, model);
                 return failure(`Unknown model "${model}".${suggestions.length ? ` Did you mean: ${suggestions.join(', ')}?` : ''} Use search_models to find model IDs.`, { error: { category: 'not_found', param: 'model' }, suggestions });
             }
@@ -54,7 +63,7 @@ export function registerEstimateCost(server, config) {
             const account = accountRulesAccess(config);
             const alias = aliasResolution(model, entry);
             if (inputs !== undefined)
-                return await estimateBatch(config, entry, inputs, { mediaSeconds, pricingParameters, pricingSource, account, alias });
+                return await estimateBatch(config, entry, inputs, { mediaSeconds, pricingParameters, pricingSource, account, alias, budget });
             const prepared = prepareSeedanceInput(entry, qwenTTSInput(entry.id, input ?? {}));
             const values = prepared.input;
             const validation = entry.spec ? validateInput(entry.spec, values) : undefined;
@@ -67,6 +76,9 @@ export function registerEstimateCost(server, config) {
                 return limitFailure(over, pricingSource);
             const rulesEstimate = await createRulesEstimate(entry, values, { mediaSeconds, pricingParameters, reuseRules: config.reusePricingRules === true, account });
             const estimate = rulesEstimate.estimate, scope = rulesEstimate.approval.price_scope;
+            const notice = videoHoldNotice([rulesEstimate], budget);
+            if (notice)
+                estimate.notes.push(notice);
             const lines = [...(alias ? [alias.line] : []), `Estimate for ${entry.id} (${entry.kind}); nothing was submitted or charged.`];
             if (!validation) {
                 lines.push('Input not checked: this model\'s parameters are not documented here.');
@@ -182,7 +194,15 @@ function limitFailure(over, pricingSource) {
 async function addBalance(config, estimate, lines, structured) {
     const checkable = (estimate.status === 'estimated' || estimate.status === 'token_billed') && estimate.max_credits !== undefined;
     try {
-        const credits = await getCredits(config, 'estimate_cost');
+        const credits = await getCredits(config, 'estimate_cost', { deadline: monotonicNow() + 3000 });
+        if (!Number.isFinite(credits.user.remaining_credits)
+            || typeof credits.token.unlimited_credits !== 'boolean'
+            || (!credits.token.unlimited_credits && !Number.isFinite(credits.token.remaining_credits))
+            || (credits.token.daily_limit_credits !== undefined && (!Number.isFinite(credits.token.daily_limit_credits)
+                || (credits.token.daily_limit_credits > 0 && !Number.isFinite(credits.token.daily_used_credits))))) {
+            throw new Error('Incomplete balance response');
+        }
+        structured.balance_verified = true;
         const balance = Math.max(0, credits.user.remaining_credits);
         lines.push(`Account balance: ${money(balance)}`);
         structured.balance_credits = balance;
@@ -226,7 +246,8 @@ async function addBalance(config, estimate, lines, structured) {
         }
     }
     catch {
-        lines.push('Balance: could not be read right now.');
+        structured.balance_verified = false;
+        lines.push('Balance: could not be read right now. This estimate does not verify available credits.');
     }
 }
 const itemsText = (indexes) => indexes.map(index => `inputs[${index}]`).join(', ');
@@ -242,6 +263,9 @@ function itemPrice(estimate) {
  * input's price, the total, and one approval record for the whole batch, in input order.
  */
 async function estimateBatch(config, entry, inputs, options) {
+    if (Array.isArray(options.pricingParameters?.input_seconds) && new Set(inputs.map(item => JSON.stringify(item.video_urls))).size > 1) {
+        return failure('Use separate estimates for different video sets or omit the clip lengths to reserve the maximum.', { error: { category: 'invalid_request', param: 'pricing_parameters.input_seconds' } });
+    }
     const batch = { items: inputs.length };
     const prepared = inputs.map(item => prepareSeedanceInput(entry, qwenTTSInput(entry.id, item)));
     const checks = prepared.map(item => {
@@ -272,6 +296,9 @@ async function estimateBatch(config, entry, inputs, options) {
         }
     });
     const total = batchTotal(entry.id, results), combined = total.estimate, status = total.status;
+    const notice = videoHoldNotice(results, options.budget, currentRequestCredentials()?.originalBatchBudgetUSD);
+    if (notice)
+        combined.notes.push(notice);
     const scope = total.approval.price_scope, fallbackNote = accountFallbackNote(fallback);
     if (fallbackNote)
         combined.notes.push(fallbackNote);

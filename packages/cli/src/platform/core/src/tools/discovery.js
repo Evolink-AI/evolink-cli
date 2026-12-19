@@ -46,7 +46,7 @@ export function registerDiscovery(server, config) {
         annotations: { title: 'Compare suitable models', ...READ_ONLY },
     }, async ({ type, query, references, limit }) => {
         try {
-            const catalog = await loadCatalog(config);
+            const catalog = await loadCatalog(config, { discovery: true });
             const terms = (query ?? '').toLowerCase().split(/[\s,]+/).filter(Boolean);
             const phrase = terms.join(' ').replace(/[-_]+/g, ' ');
             const imageUse = type === 'image' ? nanoImageUses.find(item => item.keywords.includes(phrase)) : undefined;
@@ -99,7 +99,7 @@ export function registerDiscovery(server, config) {
     }, async ({ query, type, limit }) => {
         try {
             // Documentation only: no prices are read (each account's own list would otherwise be read for nothing).
-            const catalog = await loadCatalog(config, { skipPricing: true });
+            const catalog = await loadCatalog(config, { skipPricing: true, discovery: true });
             const terms = query.toLowerCase().split(/[\s,]+/).filter(Boolean);
             const hits = catalog.entries.filter(entry => entry.spec && (type === 'all' || type === entry.kind))
                 .map(entry => {

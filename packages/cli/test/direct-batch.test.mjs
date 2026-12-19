@@ -114,7 +114,7 @@ async function gateway(t) {
         return send(400, value);
       }
       const id = `task-${f.tasks.size + 1}`, type = url.pathname.split('/')[2].replace(/s$/, '');
-      const task = { id, model: data.model, type, status: 'completed', progress: 100, results: [`${f.origin}/out-${id}.png`], usage: { credits_reserved: data.model === SEEDREAM ? (20400 + f.delta) / 10000 : 34 } };
+      const task = { id, model: data.model, type, status: 'completed', progress: 100, results: [`${f.origin}/out-${id}.png`], usage: { credits_reserved: f.videoReserve ?? (data.model === SEEDREAM ? (20400 + f.delta) / 10000 : 34) } };
       f.tasks.set(id, task); f.keyTasks.set(key, (f.keyTasks.get(key) ?? 0) + 1);
       const lost = tag === 'lost' && !f.recovered;
       f.ledger.set(key, { hash, status: 200, value: task, drops: lost ? 1 : 0 });
@@ -133,7 +133,7 @@ async function gateway(t) {
     }
     if (f.scope && url.pathname.startsWith('/v1/pricing-rules/')) {
       if (f.scope === 'failed') return send(503, { error: { code: 'service_unavailable' } });
-      return send(200, { meta: { ...meta(), price_scope: 'account' }, model: rule(SEEDREAM, 0) });
+      return send(200, { meta: { ...meta(), price_scope: 'account' }, model: rule(f.accountModel ?? SEEDREAM, f.accountModel ? f.delta : 0) });
     }
     if (url.pathname === '/v1/catalog/models') return send(200, { models: rows });
     if (url.pathname === '/v1/catalog/health') return send(200, { models: rows.map(row => ({ model_id: row.model_id, status: 'available' })) });
@@ -439,6 +439,41 @@ test('an approved batch can spend only the available balance and resume the rema
   assert.equal(rest.task_ids.length, 5);
   assert.equal(f.posts.length, 5);
 });
+
+for (const scope of ['account', 'public_default']) for (const cap of [11, 16]) {
+  test('replacement video hold ' + scope + ' budget ' + cap, async t => {
+    const f = await gateway(t), model = 'seedance-2.5-video-edit';
+    if (scope === 'account') { f.scope = scope; f.accountModel = model; }
+    const inputs = ['first', 'second'].map(prompt => ({ prompt, duration: -1, quality: '720p',
+      video_urls: ['https://example.test/a.mp4', 'https://example.test/b.mp4'] }));
+    const quote = await f.media.estimate({ model, inputs, pricing_parameters: { input_seconds: [6, 10] }, max_cost_usd: cap });
+    assert.equal(quote.amounts.uc, '5383316');
+    f.balance = 270;
+    f.videoReserve = 269.1658;
+    const first = await f.media.generate('video', quote.quote_id, { confirmed: true });
+    assert.equal(first.task_ids.length, 1);
+    f.tasks.get(first.task_ids[0]).usage.credits_used = f.videoReserve;
+    f.balance = 2000;
+    f.delta = 1; // Require a fresh replacement quote, still below the total budget.
+    f.reset();
+    let offer;
+    await assert.rejects(f.media.resume(quote.quote_id), e => {
+      offer = e.details?.replacement;
+      return !!offer;
+    });
+    assert.equal(offer.pricing_scope, scope);
+    assert.equal(offer.budget.prior_uc, '2691658');
+    assert.equal(offer.budget.max_cost_usd, cap);
+    assert.equal((await f.state.read('quotes', offer.quote_id)).args.max_cost_usd, cap);
+    const notices = offer.estimate.notes.filter(n => n.startsWith('The final charge may exceed'));
+    assert.equal(notices.length, Number(cap === 11));
+    if (cap === 11) assert.match(notices[0], /may exceed the remaining \$7\.04 of your \$11 budget/);
+    assert.equal(f.posts.length, 1);
+    await f.media.generate('video', offer.quote_id, { confirmed: true });
+    assert.deepEqual(f.posts.map(p => p.body.prompt), ['first', 'second']);
+    assert.ok(f.posts.every(p => !('max_cost_usd' in p.body)));
+  });
+}
 
 test('replacement approvals carry the cumulative budget and cannot be refreshed independently', async t => {
   const f = await gateway(t);

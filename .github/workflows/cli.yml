@@ -33,7 +33,6 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run check
       - run: npm test
-      - run: npm run test:mutations
       - name: Verify full pricing-rule parsing and estimate approvals
         run: |
           node test/pricing-rules-mutations.mjs
@@ -43,3 +42,27 @@ jobs:
         with:
           name: evolink-cli-${{ matrix.os }}-node${{ matrix.node }}
           path: packages/cli/*.tgz
+
+  mutations:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: [22, 24]
+        shard: [1, 2, 3]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: packages/cli
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: packages/cli/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run test:mutations
+        env:
+          EVOLINK_MUTATION_SHARD: ${{ matrix.shard }}/3

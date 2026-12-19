@@ -7,10 +7,7 @@ const proTier = (value) => typeof value === 'string' ? proTiers[value.trim().toU
 // service/multi_sku_billing_service.go seedDreamProOutputTierThresholdPixels. Every 1K and 1.5K ratio preset is
 // below it and every 2K preset above it, so a ratio follows quality.
 const SEEDREAM_PRO_2K_PIXELS = 2_610_000;
-/**
- * controller preprocessSeedream5ProParams, then service ResolveSeedDreamProOutput. Seedream 5.5 takes the same steps and
- * the same pixel threshold (controller/unified_images.go, its pre-billing beside 5.0 Pro's).
- */
+// ResolveSeedDreamProOutput uses two tiers. Seedream 5.5 has its own upper tier below.
 function seedreamProTier(input) {
     const size = typeof input.size === 'string' ? input.size.trim() : '';
     if (size === '' || size === 'auto' || size.includes(':'))
@@ -20,6 +17,36 @@ function seedreamProTier(input) {
         return named;
     const pixels = /^(\d+)\s*x\s*(\d+)$/.exec(size.toLowerCase().replace(/\u00d7/g, 'x'));
     return pixels && Number(pixels[1]) * Number(pixels[2]) > SEEDREAM_PRO_2K_PIXELS ? '2K' : '1K';
+}
+// Only ordinary Seedream 5.5 uses the 3K presets and the third pixel tier.
+// The gateway gives a named or explicit pixel size precedence over quality.
+const seedream55Ratios = new Set(['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9', '9:21']);
+export function seedream55Tier(input) {
+    const size = typeof input.size === 'string' ? input.size.trim().toUpperCase() : input.size ?? '';
+    if (typeof size !== 'string')
+        return undefined;
+    if (size === '' || size === 'AUTO' || seedream55Ratios.has(size)) {
+        const quality = typeof input.quality === 'string' ? input.quality.trim().toUpperCase() : input.quality;
+        if (quality === '3K')
+            return '3k';
+        // The gateway trims ratios and normalizes AUTO only in its 3K preprocessor.
+        if (typeof input.size === 'string' && input.size !== '' && input.size !== 'auto' && !seedream55Ratios.has(input.size))
+            return undefined;
+        if (quality && !proTier(quality))
+            return undefined;
+        return quality === '2K' ? '2k' : 'standard';
+    }
+    if (size === '3K')
+        return '3k';
+    if (proTier(size))
+        return size === '2K' ? '2k' : 'standard';
+    const match = /^(\d+)\s*[X×]\s*(\d+)$/.exec(size);
+    if (!match)
+        return undefined;
+    const width = Number(match[1]), height = Number(match[2]), pixels = width * height;
+    if (width <= 14 || height <= 14 || pixels < 921_600 || pixels > 8_294_400 || width > 16 * height || height > 16 * width)
+        return undefined;
+    return pixels > 4_624_220 ? '3k' : pixels > SEEDREAM_PRO_2K_PIXELS ? '2k' : 'standard';
 }
 /**
  * service/seedream_55.go EstimateSeedDream55LayerizePreBilling: a Seedream 5.5 layer split reserves one input image and
@@ -38,8 +65,9 @@ function inputImageCount(input) {
 const derived = {
     'doubao-seedream-5.0-pro output_images_2k': input => seedreamProTier(input) === '2K' ? 1 : 0,
     'doubao-seedream-5.0-pro output_images_standard': input => seedreamProTier(input) === '2K' ? 0 : 1,
-    'doubao-seedream-5.5 output_images_2k': input => seedreamProTier(input) === '2K' ? 1 : 0,
-    'doubao-seedream-5.5 output_images_standard': input => seedreamProTier(input) === '2K' ? 0 : 1,
+    'doubao-seedream-5.5 output_images_3k': input => seedream55Tier(input) === '3k' ? 1 : 0,
+    'doubao-seedream-5.5 output_images_2k': input => seedream55Tier(input) === '2k' ? 1 : 0,
+    'doubao-seedream-5.5 output_images_standard': input => seedream55Tier(input) === 'standard' ? 1 : 0,
     // Nano Banana 3 bills a mask as one more input image alongside the references.
     'gemini-nano-banana-3 input_images': input => typeof input.mask_url === 'string' && input.mask_url.trim()
         ? (Array.isArray(input.image_urls) ? input.image_urls.length : 0) + 1 : undefined,
@@ -74,5 +102,6 @@ export function isRuleDefaultWord(model, name, value) {
 }
 /** Usage the request cannot state: quoting it needs pricing_parameters unless a mapping above fixes it. */
 export function derivedUsage(model, name) {
-    return model.toLowerCase() === 'tencent-video-upscale' && name === 'output_fps';
+    return model.toLowerCase() === 'tencent-video-upscale' && name === 'output_fps'
+        || /^kling-v4-(?:flash-)?video-edit$/.test(model) && name === 'reference_video_seconds';
 }

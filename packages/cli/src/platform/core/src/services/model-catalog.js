@@ -1,7 +1,9 @@
 // Copyright 2024 EvoLink AI. SPDX-License-Identifier: Apache-2.0
 // Generated from Evolink-AI/evolink-mcp; adapted for direct REST operations. See platform/LICENSE and platform/NOTICE.
 import { findModelParams } from '../data/model-params.js';
-import { currentRequestCredentials } from '../request-context.js';
+import { createHash } from 'node:crypto';
+import { getApiKey } from '../config.js';
+import { currentRequestCredentials, currentLinkContext, processCredentialsAllowed, runWithRequestCredentials } from '../request-context.js';
 import { getAvailableModelIds } from './api-client.js';
 import { currentModels } from './catalog-client.js';
 import { closestMatches } from './param-validator.js';
@@ -20,15 +22,41 @@ export function pricedFromRule(entry, rule) {
             role: c.unit.includes('token') ? 'token' : c.role.includes('output') || c.role === 'request' || c.role === 'output' ? 'output' : 'add_on' })) };
 }
 /** Live available IDs are authoritative; their published aliases join documentation and prices. */
+// Only local discovery may coalesce reads. Quotes and submissions always recheck availability.
+const localDiscovery = new WeakMap();
+export function availableForDiscovery(config, discovery, now = performance.now()) {
+    if (!discovery)
+        localDiscovery.delete(config);
+    if (!config.cacheDiscovery || !discovery || !processCredentialsAllowed() || currentRequestCredentials() || currentLinkContext().campaign !== 'mcp_local') {
+        return getAvailableModelIds(config);
+    }
+    const discoveryReads = localDiscovery.get(config) ?? new Map();
+    localDiscovery.set(config, discoveryReads);
+    const apiKey = getApiKey();
+    const key = createHash('sha256').update(JSON.stringify([config.channel, config.baseUrl, apiKey])).digest('hex');
+    const row = discoveryReads.get(key);
+    if (row && row.expires > now)
+        return row.task.then(ids => ids.slice());
+    discoveryReads.delete(key);
+    if (discoveryReads.size >= 16)
+        discoveryReads.delete(discoveryReads.keys().next().value);
+    // Pin the exact credential used for the fingerprint, even when a helper supplies the key.
+    const task = runWithRequestCredentials({ apiKey, clientName: currentLinkContext().clientName, linkCampaign: 'mcp_local' }, () => getAvailableModelIds(config));
+    discoveryReads.set(key, { task, expires: now + 30_000 });
+    task.catch(() => { if (discoveryReads.get(key)?.task === task)
+        discoveryReads.delete(key); });
+    return task.then(ids => ids.slice());
+}
 export async function loadCatalog(config, pricingOptions = {}) {
     const live = await currentModels();
     // /v1/models is credential-specific. OAuth currently allows only media/task/credit
     // routes, so its catalog uses public health (enabled abilities/channels), not a rejected call.
     let allowed;
     if (config && !currentRequestCredentials()?.serviceChannel) {
-        allowed = new Set((await getAvailableModelIds(config)).map(id => id.toLowerCase()));
+        allowed = new Set((await availableForDiscovery(config, pricingOptions.discovery === true && !pricingOptions.fresh)).map(id => id.toLowerCase()));
     }
     const entries = new Map();
+    const textModels = [];
     for (const model of live.models) {
         // Availability and health are keyed by the catalog model_id, whatever ID the model is shown under.
         if (model.lifecycle === 'retired' || !live.available.has(model.model_id.toLowerCase()))
@@ -40,9 +68,14 @@ export async function loadCatalog(config, pricingOptions = {}) {
         const names = [id, ...aliases];
         if (allowed && !names.some(name => allowed.has(name.toLowerCase())))
             continue;
-        const spec = names.map(findModelParams).find(Boolean);
         const kind = model.capabilities.find(isMediaKind);
-        if (!kind || (spec && spec.kind !== kind))
+        if (!kind) {
+            if (model.capabilities.includes('text'))
+                textModels.push({ id, aliases });
+            continue;
+        }
+        const spec = names.map(findModelParams).find(Boolean);
+        if (spec && spec.kind !== kind)
             continue;
         const protocol = { image: 'openai-images', video: 'evolink-video-generations', audio: 'openai-audio' }[kind];
         if (!spec && !model.protocols.includes(protocol))
@@ -50,8 +83,9 @@ export async function loadCatalog(config, pricingOptions = {}) {
         entries.set(model.model_id, { id, ...(publicId ? { catalogId: model.model_id } : {}), kind, aliases, title: model.display_name,
             ...(spec ? { spec: { ...spec, model: id } } : {}) });
     }
+    const listed = { entries: [...entries.values()], ...(textModels.length ? { textModels } : {}) };
     if (pricingOptions.skipPricing)
-        return { entries: [...entries.values()] };
+        return listed;
     let pricingWarning;
     let priced = {};
     try {
@@ -82,12 +116,23 @@ export async function loadCatalog(config, pricingOptions = {}) {
     catch (error) {
         pricingWarning = `Prices are unavailable right now (${error instanceof Error ? error.message : 'unknown error'}).`;
     }
-    return { entries: [...entries.values()], pricingWarning, ...priced };
+    return { ...listed, pricingWarning, ...priced };
+}
+function matchingAliases(catalog, id) {
+    const lower = id.trim().toLowerCase();
+    return catalog.entries.filter(entry => entry.aliases?.some(alias => alias.toLowerCase() === lower));
+}
+export function ambiguousModels(catalog, id) {
+    const aliases = matchingAliases(catalog, id);
+    return aliases.length > 1 ? aliases.map(entry => entry.id).sort() : [];
 }
 export function findEntry(catalog, id) {
     const lower = id.trim().toLowerCase();
-    return catalog.entries.find(entry => entry.id.toLowerCase() === lower)
-        ?? catalog.entries.find(entry => entry.aliases?.some(alias => alias.toLowerCase() === lower));
+    const exact = catalog.entries.find(entry => entry.id.toLowerCase() === lower);
+    if (exact)
+        return exact;
+    const matches = matchingAliases(catalog, lower);
+    return matches.length === 1 ? matches[0] : undefined;
 }
 /**
  * A model asked for by one of its aliases (a former ID, or the catalog model_id behind a public ID): the line a result

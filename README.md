@@ -1,5 +1,7 @@
 # EvoLink CLI（`evolink`）
 
+按官网 CLI 指令安装时，继续使用 CLI 浏览器登录。需要接入 MCP 时，优先按[远程 MCP 指南](https://evolink.ai/mcp)授权。遇到 401 时在原连接重新登录，不自动读取项目中的 API Key。
+
 图片、视频和音频生成 CLI 的统一入口为 `@evolinkai/cli` 和 `evolink`，通过 `evolink auth login` 浏览器登录。安装和用法见 [packages/cli](packages/cli/README.md)，需要 Node.js 22+。已发布的旧名称 [@evolinkai/media-cli 0.1.0](https://www.npmjs.com/package/@evolinkai/media-cli) 仍可用。
 
 ## 一键配置 API：`evolink-config`（v0.5.0）

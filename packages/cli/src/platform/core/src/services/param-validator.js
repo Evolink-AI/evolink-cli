@@ -1,5 +1,6 @@
 // Copyright 2024 EvoLink AI. SPDX-License-Identifier: Apache-2.0
 // Generated from Evolink-AI/evolink-mcp; adapted for direct REST operations. See platform/LICENSE and platform/NOTICE.
+import { flashAssetIssue } from './seedance-input.js';
 /** Parameters an assistant may not set through MCP, with the reason shown to it. */
 const BLOCKED_PARAMS = {
     callback_url: 'callbacks are not available through MCP; use get_task to wait for the result',
@@ -169,6 +170,9 @@ export function validateInput(spec, input) {
         rest[key] = value;
     }
     checkObject('', spec.params, rest, result);
+    const asset = flashAssetIssue(spec.model, rest);
+    if (asset)
+        result.errors.push(asset);
     for (const group of spec.constraints?.mutuallyExclusive ?? []) {
         const present = group.filter(name => Array.isArray(rest[name]) ? rest[name].length > 0 : rest[name] !== undefined && rest[name] !== null && rest[name] !== '');
         if (present.length > 1)
@@ -200,6 +204,42 @@ export function validateInput(spec, input) {
         const fits = spec.requestShapes.some(shape => shape.required.every(name => given.includes(name)) && given.every(name => shape.params.includes(name)));
         if (!fits)
             result.errors.push({ param: given.join(', ') || 'input', problem: `must fit one of the documented request shapes: ${spec.requestShapes.map(shapeText).join('; or ')}.` });
+    }
+    const count = (key) => Array.isArray(rest[key]) ? rest[key].length : 0;
+    if (typeof rest.prompt === 'string') {
+        const prompt = rest.prompt;
+        if (/^pixverse-v7-(?:text|image|reference)-to-video$/.test(spec.model)) {
+            const image = spec.model === 'pixverse-v7-image-to-video', max = image ? 2048 : 5000;
+            if ((!image || prompt.length > 0) && !/\P{White_Space}/u.test(prompt)) {
+                result.errors.push({ param: 'prompt', problem: 'must contain non-whitespace characters.' });
+            }
+            if ([...prompt].length > max)
+                result.errors.push({ param: 'prompt', problem: 'use at most ' + max + ' characters.' });
+            if (spec.model === 'pixverse-v7-reference-to-video') {
+                for (const match of prompt.matchAll(/@(image|video|audio)(\d+)/ig)) {
+                    const kind = match[1], index = match[2], next = prompt.slice(match.index + match[0].length);
+                    if (kind !== kind.toLowerCase() || index.startsWith('0') || Number(index) > count(kind + '_urls')
+                        || (next && !/^\p{White_Space}/u.test(next))) {
+                        result.errors.push({ param: 'prompt', problem: 'Use lowercase references such as @image1 with a valid one-based index, followed by whitespace or the end of the prompt.' });
+                        break;
+                    }
+                }
+            }
+        }
+        if (/^(?:muse-video-2-|kling-v4\.5-preview-)/.test(spec.model) && Buffer.byteLength(prompt, 'utf8') > 60_000) {
+            result.warnings.push({ param: 'prompt', problem: 'exceeds the 60,000-byte UTF-8 limit. Shorten the prompt.' });
+        }
+    }
+    const frame = (key) => typeof rest[key] === 'string' && rest[key].trim() ? 1 : 0;
+    if (spec.model === 'kling-v4-image-to-video' && !frame('image_start') && !count('keyframes')) {
+        result.errors.push({ param: 'image_start', problem: 'provide a first frame or at least one keyframe.' });
+    }
+    if (/^kling-v4-(?:flash-)?(?:image-to-video|reference-to-video|video-edit)$/.test(spec.model)
+        && frame('image_start') + frame('image_end') + count('keyframes') + count('image_urls') > 10) {
+        result.errors.push({ param: 'image_urls', problem: 'use at most 10 images including first and last frames and keyframes.' });
+    }
+    if (spec.model === 'pixverse-v7-reference-to-video' && !count('image_urls') && !count('video_urls')) {
+        result.errors.push({ param: 'image_urls', problem: 'provide at least one reference image or video.' });
     }
     const size = spec.constraints?.imageSize;
     const value = size ? rest[size.param] : undefined;

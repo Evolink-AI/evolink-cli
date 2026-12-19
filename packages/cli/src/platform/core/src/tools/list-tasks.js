@@ -135,7 +135,7 @@ export function registerListTasks(server, config) {
             }
             if (task_ids && task_ids.length > 0) {
                 const unique = [...new Set(task_ids)];
-                const tasks = await queryTasks(config, unique);
+                const tasks = await queryTasks(config, unique, 'list_tasks', { deadline: monotonicNow() + 15_000, signal: extra?.signal });
                 const rows = tasks.tasks.map(rowFromTask);
                 const missing = tasks.missing;
                 const lines = [`${rows.length} of ${unique.length} tasks found.`, ...rows.map(rowLine)];
@@ -171,7 +171,8 @@ export function registerListTasks(server, config) {
                 return failure('until must be a valid time at or after since.', { error: { category: 'invalid_request', param: 'until' } });
             }
             const pageSize = limit ?? 20;
-            const page = await listTasks(config, { status, type, model, page: pageNumber, pageSize });
+            const readDeadline = monotonicNow() + 15_000;
+            const page = await listTasks(config, { status, type, model, page: pageNumber, pageSize }, 'list_tasks', { deadline: readDeadline, signal: extra?.signal });
             // Compact rows have the same identity/state boundary, but do not need detail-only fields.
             const compact = parseBatchTasks({ data: page.data.map(item => item && typeof item === 'object'
                     ? { ...item, created: item.created_at, usage: { credits_used: item.credits_used } } : item) }, page.data.flatMap(item => item && typeof item.id === 'string' ? [item.id] : []));
@@ -195,7 +196,7 @@ export function registerListTasks(server, config) {
             let detailsError;
             if (finished.length > 0) {
                 try {
-                    const batch = await queryTasks(config, finished, 'list_tasks', { deadline: monotonicNow() + detailsBudgetMs, signal: extra?.signal });
+                    const batch = await queryTasks(config, finished, 'list_tasks', { deadline: Math.min(readDeadline, monotonicNow() + detailsBudgetMs), signal: extra?.signal });
                     for (const task of batch.tasks)
                         details.set(task.id, task);
                     issues.push(...batch.issues);

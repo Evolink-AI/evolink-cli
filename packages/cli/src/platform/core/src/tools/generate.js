@@ -4,11 +4,11 @@ import { z } from 'zod';
 import { isReceiptReplay } from '../services/batch-budget.js';
 import { submitTask } from '../services/api-client.js';
 import { BATCH_REQUEST_ID_MAX, BATCH_SUBMIT_CONCURRENCY, MAX_BATCH_ITEMS, batchTotal, checkBatchApproval, allAttemptsRefused, keptRefusal, keyConflict, refusedBeforeRunning, submitBatch, summaryText, limitAction, requiresIdentityCheck } from '../services/batch-generation.js';
-import { aliasResolution, resolveModel, suggestModels } from '../services/model-catalog.js';
+import { ambiguousModels, aliasResolution, resolveModel, suggestModels } from '../services/model-catalog.js';
 import { formatIssues, validateInput } from '../services/param-validator.js';
 import { formatEstimateRange } from '../services/pricing-client.js';
 import { ApprovedAccountQuote, QuoteParameters, QuoteError, quoteErrorAt, quoteErrorFields } from '../services/pricing-quote-client.js';
-import { ApprovedRulesEstimate, approvalExpired, REFERENCE_BUDGET_FACTOR, accountFallbackNote, accountPricingStatus, accountRulesAccess, amountsForUC, calculateRulesEstimate, createRulesEstimate, checkRulesApproval, readPricingRulesFor, referenceAllowance, referenceBudgetExceeded, rulesBudgetExceeded } from '../services/pricing-rules-estimate.js';
+import { ApprovedRulesEstimate, approvalExpired, REFERENCE_BUDGET_FACTOR, accountFallbackNote, accountPricingStatus, accountRulesAccess, amountsForUC, calculateRulesEstimate, createRulesEstimate, checkRulesApproval, readPricingRulesFor, referenceAllowance, referenceBudgetExceeded, rulesBudgetExceeded, remainingNoticeBudget, videoHoldNotice } from '../services/pricing-rules-estimate.js';
 import { PricingRulesError } from '../services/pricing-rules-client.js';
 import { isOmniTokenModel } from '../services/omni-tokens.js';
 import { isQwenTTSModel, qwenTTSInput } from '../services/qwen-tts-tokens.js';
@@ -16,6 +16,7 @@ import { isMiniMaxH3ImageModel } from '../services/minimax-h3-image-tokens.js';
 import { CLIENT_REQUEST_ID_PATTERN, monotonicNow, newRunId, remainingMs } from '../services/http-policy.js';
 import { formatUsd } from '../services/error-handler.js';
 import { DASHBOARD_CHECK_GUIDANCE, MEDIA_SECONDS_DESCRIPTION, MEDIA_SECONDS_MAX, PAID, apiErrorOf, dashboardCheck, errorResult, failure, money, ok, progressReporter, retryText, usdOf } from './shared.js';
+import { textModelRefusal } from './text-model.js';
 import { RESULT_DELIVERY_GUIDANCE, TERMINAL_STATUSES, describeTask, waitForTask } from './task-format.js';
 import { PAID_GENERATION_GUIDANCE } from '../tool-guidance.js';
 import { currentRequestCredentials } from '../request-context.js';
@@ -77,6 +78,7 @@ function inputSchema(kind) {
         resume_batch: z.boolean().optional().describe('Continue the original batch only after the user requests it. Requires the original client_request_id and inputs.'),
         client_request_id: z.string().regex(CLIENT_REQUEST_ID_PATTERN).optional()
             .describe(`Normally omit this optional idempotency key. Never reuse an ID after changing inputs (16–96 characters: letters, digits, . _ -; with inputs at most ${BATCH_REQUEST_ID_MAX}, since each item adds .NN). Reuse the same value only to retry the same request after a network error or timeout, or to finish a batch with exactly the same inputs, within 23 hours of the first submission.`),
+        strict_budget: z.boolean().optional().describe('Set true if the user requires a guaranteed limit on holds or charges. This pauses submission, including retries and skip_estimate. Never turn it off without explicit consent.'),
         max_cost_usd: z.number().positive().max(10_000).optional()
             .describe(`Compatibility option for a budget explicitly specified by the user. Compare the submission estimate against that budget; never derive this value from the estimate. This does not limit the final charge. Refuses when the estimate is incomplete or exceeds the budget; a token-billed reference price must fit ${REFERENCE_BUDGET_FACTOR} times over. With inputs it applies to the batch total.`),
         account_quote: ApprovedAccountQuote.optional().describe('Legacy approval. Refresh with estimate_cost and obtain user approval before using the new pricing rules.'),
@@ -177,6 +179,12 @@ function uncheckedCap(estimate, pricingWarning) {
 async function generationModel(config, kind, model, viaWorkflow = false) {
     const { catalog, entry } = await resolveModel(model, config, { fresh: true, allowStale: false, skipPricing: true });
     if (!entry) {
+        const matches = ambiguousModels(catalog, model);
+        if (matches.length)
+            return { refused: failure('This alias matches multiple models. Choose a specific model ID from ' + matches.join(', ') + '. Nothing was submitted or charged.', { error: { category: 'invalid_request', param: 'model' }, suggestions: matches, charged: 'no' }) };
+        const textOnly = textModelRefusal(catalog, model);
+        if (textOnly)
+            return { refused: textOnly };
         const suggestions = suggestModels(catalog, model, kind);
         return { refused: failure(`Unknown ${kind} model "${model}".${suggestions.length ? ` Did you mean: ${suggestions.join(', ')}?` : ''} Use search_models to find model IDs. Nothing was submitted or charged.`, { error: { category: 'not_found', param: 'model' }, suggestions, charged: 'no' }) };
     }
@@ -226,6 +234,12 @@ function registerGenerate(server, config, kind) {
         annotations: { title, ...PAID },
     }, (args, extra) => generateMedia(config, kind, args, extra));
 }
+function strictBudgetPause() {
+    return failure('Submission paused. Temporary holds and final charges cannot be guaranteed to stay within a budget. No new request was submitted. Keep the limit in place unless the user explicitly accepts this risk.', {
+        error: { category: 'invalid_request', code: 'strict_budget_unavailable', param: 'strict_budget' },
+        submission_allowed: false, final_budget_enforced: false, charged: 'no',
+    });
+}
 /** Hosted workflow entry. A missing binding is rejected by the tool schema before paid work. */
 export function registerWorkflowGenerate(server, config, hooks = {}) {
     server.registerTool('generate_workflow_media', {
@@ -235,6 +249,8 @@ export function registerWorkflowGenerate(server, config, hooks = {}) {
         annotations: { title: 'Generate workflow media', ...PAID },
     }, async (args, extra) => {
         const started = Date.now();
+        if (args.strict_budget)
+            return strictBudgetPause();
         const refused = await hooks.before?.(args.workflow, args.kind);
         if (refused)
             return refused;
@@ -247,6 +263,8 @@ export function registerWorkflowGenerate(server, config, hooks = {}) {
     });
 }
 async function generateMedia(config, kind, args, extra, viaWorkflow = false) {
+    if (args.strict_budget)
+        return strictBudgetPause();
     const name = `generate_${kind}`;
     const started = Date.now();
     const startedMono = monotonicNow();
@@ -269,6 +287,10 @@ async function generateMedia(config, kind, args, extra, viaWorkflow = false) {
         return failure('A continuation needs the original inputs and client_request_id. Check the original tasks.', {
             error: { category: 'batch_check_required' }, charged: 'no'
         });
+    if (args.inputs && Array.isArray(args.pricing_parameters?.input_seconds)
+        && new Set(args.inputs.map(item => JSON.stringify(item.video_urls))).size > 1) {
+        return failure('Use separate estimates for different video sets or omit the clip lengths to reserve the maximum. Nothing was submitted or charged.', { error: { category: 'invalid_request', param: 'pricing_parameters.input_seconds' }, charged: 'no' });
+    }
     if (args.inputs !== undefined)
         return generateBatch(config, kind, args, extra, startedMono, viaWorkflow);
     const input = { ...(args.input ?? {}) };
@@ -682,6 +704,7 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
         batchId = args.client_request_id ?? newRunId();
         const token = extra._meta?.progressToken;
         let pausedMessage;
+        let replacementItems;
         const dispatch = await submitBatch(config, { path: entry.spec?.path ?? PATHS[kind], bodies: checked.map(item => ({ ...item.effectiveInput, model: entry.id })),
             workflow: args.workflow, batchId, tool: name, startedMono, signal: extra.signal,
             approval: [args.max_cost_usd, args.pricing_quote, args.skip_estimate, args.media_seconds, args.pricing_parameters],
@@ -689,7 +712,8 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
             create: !receiptOnly && (!args.client_request_id || (args.new_batch === true && !/^(run|remaining)_[0-9a-f]{32}$/.test(args.client_request_id))),
             confirmReplacement: args.new_batch === true && !!args.pricing_quote,
             replacement: estimates ? indices => {
-                const next = batchTotal(entry.id, indices.map(i => estimates[i]));
+                replacementItems = indices.map(i => estimates[i]);
+                const next = batchTotal(entry.id, replacementItems);
                 if (next.status === 'needs_input')
                     return;
                 return { quote: next.approval, metered: next.status === 'token_billed', approval: [args.max_cost_usd, next.approval, undefined, args.media_seconds, args.pricing_parameters] };
@@ -769,10 +793,12 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
                     ? 'Leave max_cost_usd unset.' : `Keep the approved cumulative limit: max_cost_usd=${Number(cap.toFixed(2)) === cap ? cap.toFixed(2) : cap}.`;
             const refunds = budget?.unconfirmed_refunds
                 ? ' This estimate includes reservations for failed or cancelled tasks without verified refunds. Check charges before raising the limit.' : '';
+            const holdNote = offer && replacementItems && !budget?.confirmation_blocked
+                ? videoHoldNotice(replacementItems, remainingNoticeBudget(cap, budget?.prior_uc), cap) : undefined;
             const step = offer
                 ? budget?.confirmation_blocked
                     ? 'The original total limit cannot be verified. Check earlier tasks and charges in the same account before any further submission.'
-                    : `${priceNote}${sourceNote}${lower} Review original indexes [${offer.original_indices.join(', ')}] only. Ask for approval of ${amountsForUC(offer.pricing_quote.total_uc).credits} credits. ${instruction}${refunds} Only after confirmation use new_batch=true, ID ${offer.client_request_id} and the replacement pricing_quote with these inputs in order. Omit skip_estimate and resume_batch.`
+                    : `${priceNote}${sourceNote}${lower} Review original indexes [${offer.original_indices.join(', ')}] only. Ask for approval of ${amountsForUC(offer.pricing_quote.total_uc).credits} credits. ${instruction}${refunds}${holdNote ? ' ' + holdNote : ''} Only after confirmation use new_batch=true, ID ${offer.client_request_id} and the replacement pricing_quote with these inputs in order. Omit skip_estimate and resume_batch.`
                 : reason.message;
             return failure(`Batch paused. ID ${batchId}. ${reason.message} No new requests were sent. ${overview} ${offer ? step : ''} ${DASHBOARD_CHECK_GUIDANCE}`, {
                 ...(summary ? { batch_summary: summary } : {}),

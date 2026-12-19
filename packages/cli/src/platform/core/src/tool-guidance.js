@@ -37,6 +37,8 @@ export const BATCH_GENERATION_GUIDANCE = [
 ].join(' ');
 /** Shared confirmation wording; approval and spending rules above still apply. */
 export const GENERATION_CONFIRMATION_GUIDANCE = [
+    'Pass the explicit user budget as max_cost_usd to both estimate_cost and generation. Only show a budget risk notice if returned. Show it once for the whole quote before approval.',
+    'If the user requires an absolute limit on holds or final charges, pause. Do not submit, resume, or bypass this with skip_estimate. A strict_budget=true generation request only returns the pause. Proceed only after explicit consent to relax the limit.',
     'When spending approval is needed, use the following layout in English by default unless the user explicitly requests another language. Fill it from the exact model and input checked by `estimate_cost`; summarize the content in one sentence. Render normal text and bullets; the code blocks below only illustrate the layout.',
     '',
     'Chinese:',
