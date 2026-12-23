@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
   "repository": "Evolink-AI/evolink-mcp",
-  "baseline": "1b8bbef3ebfe0add60a2e4a03cd277f16922bfe8",
+  "baseline": "313e03f20f05b1eb44f13bc8f47e57f5793e9aaf",
   "dirty": false,
-  "source_sha256": "ec179ce18bb7697ac087d2fc826cde45e97b68ef0612f0d5784427b39c449f2b",
+  "source_sha256": "d44f20b788539c1cbc047941cf6e16091a286ab22c2e1480f104b197f8bab0d3",
   "files": {
     "packages/core/src/branding.ts": "534b944a1370f210a3858c1a85b1a23071aca8e26b7a3e70e4d859ba5b152ff7",
     "packages/core/src/config.ts": "b17e07d5b15fe627352cd3ce6fa5b918a59519818233ab81d1807e001b86058d",
     "packages/core/src/data/model-constraints.ts": "584331f3314210a2853e2770fa68dc0f8640875033ead4cb5ea5a703a141a344",
     "packages/core/src/data/model-params.generated.ts": "cd97258051d5f9061538b02430d1ef164a510f9377af02e4574b19352a9d7cb6",
-    "packages/core/src/data/model-params.overrides.generated.ts": "da94dbb865d3a1c431625c2a99ff7344bc1df3c823c123cbb75a90f1827ee346",
+    "packages/core/src/data/model-params.overrides.generated.ts": "e51a0531abf5dc00ec554faa75b5207f7616d016908bd33322b7dc8357e393ab",
     "packages/core/src/data/model-params.ts": "b4009f07e423454a6e9f48ade537aac80928fa78f5596618c19bb88dd8a3442e",
     "packages/core/src/local-update.ts": "22fd62a5891ec806fa9d77126c04c06015499747ecf8525dc5f4d3b52bf46e1b",
     "packages/core/src/platform-client.ts": "d272d1fbd7939acd69482207f1a75550e4ff8f584deee8f6d0c8ace86e453b6d",
@@ -65,14 +65,14 @@
     "packages/core/src/tools/task-usage.ts": "ba05d054e1d60d67f6ab75cc6d9169f453c87e0e89c17a2c1be5fc429e8f9f47",
     "packages/core/src/tools/text-model.ts": "f033af4868fb07eaf5ed56e8363ae7607987180bb2a6df261bee8a1198726ebe",
     "packages/core/src/tools/upload-file.ts": "bbfb0c0c47cc0a319af66ba9c06dfa6510fc45726c346710860d484e65097542",
-    "packages/core/src/version.ts": "ad72b4e2d876655269c62e55ce57fc97755c11ec3d93365b5385504b33ed9a93"
+    "packages/core/src/version.ts": "ce6f35cbfe52521d5d3077cee41dba6c49fb39a5c6eed0df793b7d5975e95cf0"
   },
   "artifacts": {
     "core/src/config.js": "e5f001e6bb30fa3ca49ca1383b3deb83ea495d20079adefad6d0451f5bbee0e3",
     "core/src/data/model-constraints.js": "09bd666a651b2036911dab8e9914d385171d86291bf3b1b8a1d332326fd89222",
     "core/src/data/model-params.generated.js": "58ec2993f418dc0c47417e1d31a2efae577982aed248f1dccc00c41c7d81b1db",
     "core/src/data/model-params.js": "b0f2d44fa8d97332702d978b0b27a8fd8f340a521ba484ae12e39129d799379c",
-    "core/src/data/model-params.overrides.generated.js": "307d4b7b025918e1d10e948d5f703e864c3fd9be9eca222d680bfc490248fd01",
+    "core/src/data/model-params.overrides.generated.js": "6955400e4e69f01faa26033626738c9d8eea2920cf528967f1532089ec6754fb",
     "core/src/platform-client.js": "7268a23e0c42ac454bc78bb4a768166670ad3996c13fa88ede03007dbee755e7",
     "core/src/platform-operations.js": "c0e2049d8ee21f57bb79a819850ab701b202637b948e61816016f4d66439d4b4",
     "core/src/request-context.js": "ed22b79db1fc8b20c57f0a58e938ff4a833bb6a75a16d2246f732a41256c21e8",
@@ -119,6 +119,6 @@
     "core/src/tools/task-format.js": "14ba17f0b78605dff9dfb91fbdb3c93a089788c0d03779198d6129193884d019",
     "core/src/tools/task-usage.js": "3aae5d7807efc2c762bf604cf9ecfecf8f9008185bcef584e6d4243404418dc5",
     "core/src/tools/text-model.js": "71ac1c07f7e7ce28e79b54be3bdddae5be171cdf8c923906731748b2ce51a4eb",
-    "core/src/version.js": "67e20244c7634aa525077f934b8588ade9c0ddd979b4ed2d5463d7dab66aa479"
+    "core/src/version.js": "57e435f5299f5cf2f475ac225d60949e89b2e6c05a0bb355bfdcb92725c39ef9"
   }
 }
