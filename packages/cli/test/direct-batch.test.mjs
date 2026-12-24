@@ -502,24 +502,40 @@ test('tasks resume keeps the original error when only reading fails, once every 
   assert.equal((await generate(whole)).submission_state, 'accepted');
   await reads(whole.quote_id, kept, 'batch');
 
-  // A replacement finishes a batch the balance stopped. Its original then answers from the saved receipts of both.
-  const original = await f.media.estimate({ model: SEEDREAM, inputs: [{ prompt: 'four' }, { prompt: 'five' }] });
-  f.balance = 2.05;
-  assert.equal((await generate(original)).task_ids.length, 1);
-  f.balance = 100; f.delta = 10000; f.reset();
-  const { details: { replacement } } = await ask(original.quote_id);
-  assert.equal((await generate(replacement)).batch_summary.all_accepted, true);
-  await reads(replacement.quote_id, kept, 'replacement');
-  const answer = await ask(original.quote_id);
-  assert.equal(answer.code, 'replacement_submitted');
-  kept(answer, await ask(original.quote_id, 'resumeQuote'), 'original');
-  // Its own receipts are enough when the record of the original batch is gone.
-  await fs.rm(f.state.file('quotes', original.quote_id));
-  await reads(replacement.quote_id, kept, 'replacement alone');
+  // CLI versions before 0.20 saved the task IDs of a batch without its receipts.
+  const older = await f.state.read('quotes', whole.quote_id);
+  delete older.batch_record;
+  await f.state.write('quotes', older.id, older);
+  await reads(whole.quote_id, kept, 'older record');
+
+  // Replacements finish a batch the balance stopped, once and twice. Any of its quotes can be resumed later.
+  for (const prompts of [['four', 'five'], ['six', 'seven', 'eight']]) {
+    f.delta = 0; f.balance = 2.05; f.reset();
+    const quotes = [await f.media.estimate({ model: SEEDREAM, inputs: prompts.map(prompt => ({ prompt })) })];
+    assert.equal((await generate(quotes[0])).task_ids.length, 1);
+    while (quotes.length < prompts.length) {
+      f.balance = 100; f.delta += 10000; f.reset();
+      const { details: { replacement } } = await ask(quotes.at(-1).quote_id);
+      quotes.push(replacement);
+      if (quotes.length < prompts.length) f.balance = 2.05 + f.delta / 10000;
+      assert.equal((await generate(replacement)).batch_summary.all_accepted, quotes.length === prompts.length);
+    }
+    await reads(quotes.at(-1).quote_id, kept, `last of ${prompts.length}`);
+    for (const [n, { quote_id }] of quotes.slice(0, -1).entries()) {
+      const label = `quote ${n + 1} of ${prompts.length}`, answer = await ask(quote_id);
+      assert.equal(answer.code, 'replacement_submitted', label);
+      kept(answer, await ask(quote_id, 'resumeQuote'), label);
+      await reads(quote_id, kept, label, ['login']);
+    }
+  }
 });
 
 test('tasks resume keeps the reminder when reading fails for a batch accepted in part or a quote it cannot read', async t => {
   const f = await gateway(t), { generate, ask, reminded, reads } = unreadable(f);
+  const single = await f.media.estimate({ model: SEEDREAM, input: { prompt: 'zero [lost]' } });
+  await assert.rejects(generate(single));
+  await reads(single.quote_id, reminded, 'single', ['login']);
+
   // Closed for good with one input accepted and one refused: saved as submitted, but only part of it was accepted.
   const closed = await f.media.estimate({ model: SEEDREAM, inputs: [{ prompt: 'one' }, { prompt: 'two [denied]' }] });
   assert.equal((await generate(closed)).submission_state, 'partial');
@@ -533,6 +549,7 @@ test('tasks resume keeps the reminder when reading fails for a batch accepted in
   assert.deepEqual((await generate(root)).batch_summary.remaining_indices, [2, 3, 4]);
   f.balance = 1000; f.delta = 10000; f.reset();
   const { details: { replacement: second } } = await ask(root.quote_id);
+  await reads(root.quote_id, reminded, 'replacement not approved', ['login']);
   assert.deepEqual((await generate(second)).batch_summary.unknown_indices, [3]);
   f.recovered = true;
   const { details: { replacement: third } } = await ask(second.quote_id);
@@ -541,7 +558,22 @@ test('tasks resume keeps the reminder when reading fails for a batch accepted in
   assert.equal(last.task_ids.length, 1); assert.deepEqual(last.batch_summary.unknown_indices, [3]);
   assert.ok((await f.media.resume(third.quote_id)).text.startsWith(CHECK_FIRST));
   await reads(third.quote_id, reminded, 'third generation');
-  reminded(await ask(root.quote_id), await ask(root.quote_id, 'resumeQuote'), 'first generation');
+  for (const { quote_id } of [root, second]) {
+    reminded(await ask(quote_id), await ask(quote_id, 'resumeQuote'), 'earlier generation');
+    await reads(quote_id, reminded, 'earlier generation', ['login']);
+  }
+  // Without the record of an earlier generation nothing shows that every input was accepted.
+  await fs.rm(f.state.file('quotes', root.quote_id));
+  await reads(third.quote_id, reminded, 'lost record');
+
+  // A damaged record that names itself as its replacement is not followed forever.
+  await f.state.write('quotes', closed.quote_id, { ...await f.state.read('quotes', closed.quote_id), replacement: { quote_id: closed.quote_id } });
+  const { read } = f.state;
+  let count = 0;
+  f.state.read = function (...args) { if (++count > 50) throw new Error('Too many reads.'); return read.apply(this, args); };
+  await reads(closed.quote_id, reminded, 'damaged record', ['login']);
+  f.state.read = read;
+  assert.ok(count < 50);
 
   const missing = '00000000-0000-4000-8000-000000000000';
   reminded(await ask(missing), await ask(missing, 'resumeQuote'), 'missing');
