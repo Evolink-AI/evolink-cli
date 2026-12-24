@@ -7,7 +7,7 @@ import { batchSummary, publicRefusal, summaryText, limitAction, activePause, req
 import { inheritBatch, replacementBudget, sameBudget, retire, temporaryBalanceFailure } from './platform/core/src/services/batch-budget.js';
 import { DASHBOARD_URL, TOP_UP_URL } from './platform/core/src/services/http-policy.js';
 import { withUtm } from './platform/core/src/services/utm.js';
-import { dashboardCheck, money } from './platform/core/src/tools/shared.js';
+import { dashboardCheck, money, repeatNotice } from './platform/core/src/tools/shared.js';
 import { NEXT_READ_MIN_MS, pollIntervalMs } from './platform/core/src/tools/task-format.js';
 
 /** Longest single get_task round inside a local wait; each round shares the wait's one deadline. */
@@ -933,7 +933,22 @@ export class Media {
       ...(refusedBefore && quote.state === 'partial' ? { items: quote.items, next_step: 'This call submitted nothing. Accepted inputs keep their tasks (task_ids). Resolve the error; then resume the original batch to check its current offer. Do not start a separate batch.' } : {}),
     }, failure.exitCode);
   }
+  /** Resuming repeats a submission: unless everything was accepted, say to check the original tasks first. */
   async resume(id) {
+    const list = 'evolink tasks list';
+    try {
+      const result = await this.resumeQuote(id);
+      if (result.submission_state !== 'partial') return result;
+      const { text, data } = repeatNotice(result.text ?? '', result, list);
+      return { ...data, text };
+    } catch (error) {
+      if (!(error instanceof CliError) || error.details?.submission_state === 'accepted') throw error;
+      const { text, data } = repeatNotice(error.message, error.details ?? {}, list);
+      if (data.text) data.text = repeatNotice(data.text, {}, list).text;
+      throw new CliError(error.code, text, data, error.exitCode);
+    }
+  }
+  async resumeQuote(id) {
     const quote = await this.load(id, true);
     // A submitted journal is immutable. A missing ancestor must not prevent
     // a read-only query of this account's already accepted task IDs.

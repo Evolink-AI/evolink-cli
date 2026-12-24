@@ -15,6 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Api } from '../src/api.mjs';
 import { Credentials } from '../src/auth.mjs';
+import { CliError } from '../src/errors.mjs';
 import { Media, RECOVERY_WINDOW_MS } from '../src/media.mjs';
 import { State } from '../src/state.mjs';
 import { amountsForUC, calculateRulesEstimate, APPROVAL_TTL_MS } from '../src/platform/core/src/services/pricing-rules-estimate.js';
@@ -25,6 +26,8 @@ import { MAX_BATCH_ITEMS } from '../src/platform/core/src/services/batch-generat
 
 const snapshot = JSON.parse(readFileSync(new URL('./fixtures/pricing-rules-usage-20261023.json', import.meta.url)));
 const SEED = 20261107;
+/** What `tasks resume` says first unless everything was accepted. */
+const CHECK_FIRST = 'If this is a retry or you are unsure, check evolink tasks list in the same account first. If you cannot verify the outcome, ask the user before generating again. Any statement that nothing was charged applies only to this attempt.';
 const SEEDREAM = 'doubao-seedream-4.5';
 /** One model per estimate status in the 10-23 rules, and its minimal valid input. */
 const MODELS = {
@@ -127,7 +130,7 @@ async function gateway(t) {
     const chunks = []; for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks).toString();
     const send = (status, value, headers = {}) => { res.writeHead(status, { 'Content-Type': 'application/json', ...headers }); res.end(JSON.stringify(value)); };
-    if (f.refusal && url.pathname.endsWith('/generations')) {
+    if ((f.refusal === true || f.refusal && body.includes(f.refusal)) && url.pathname.endsWith('/generations')) {
       f.posts.push({ tag: 'retained' });
       return send(403, { error: { code: 'key_model_not_allowed', message: 'Rejected' } });
     }
@@ -319,8 +322,8 @@ test('tasks resume follows the same rule: at a higher price or past the expiry n
   f.delta = 1000; f.reset();
   await assert.rejects(at(f, saved.created_at + 3 * 3_600_000, () => f.media.resume(quote.quote_id)), error => {
     assert.equal(error.code, 'price_changed'); assert.equal(error.details.charged, 'unknown'); assert.equal(error.details.submission_state, 'outcome_unknown');
-    assert.equal(error.details.next_step, 'evolink tasks list --since 2d'); assert.equal(error.details.submission_allowed, false); assert.ok(error.details.dashboard_url);
-    assert.equal(error.message, 'The price rose since the quote was approved, so the replay was not sent, and the original submission remains unverified. Check evolink tasks list --since 2d first to see whether it went through; only if it did not, estimate it again and, after the user approves, submit it as a new generation.');
+    assert.equal(error.details.next_step, `${CHECK_FIRST} evolink tasks list --since 2d`); assert.equal(error.details.submission_allowed, false); assert.ok(error.details.dashboard_url);
+    assert.equal(error.message, CHECK_FIRST + '\nThe price rose since the quote was approved, so the replay was not sent, and the original submission remains unverified. Check evolink tasks list --since 2d first to see whether it went through; only if it did not, estimate it again and, after the user approves, submit it as a new generation.');
     return true;
   });
   // From the quote's expiry on, 22 hours after the submission and so inside the recovery window, whatever the price.
@@ -328,8 +331,8 @@ test('tasks resume follows the same rule: at a higher price or past the expiry n
     f.delta = delta; f.reset();
     await assert.rejects(at(f, saved.expires_at + offset, () => f.media.resume(quote.quote_id)), error => {
       assert.equal(error.code, 'quote_expired', `${offset} ${delta}`);
-      assert.equal(error.message, `This quote expired at ${expiry}, so its submission cannot be recovered with it. Check evolink tasks list --since 2d first to see whether it went through; only if it did not, estimate it again and, after the user approves, submit it as a new generation. Nothing was submitted.`);
-      assert.equal(error.details.next_step, 'evolink tasks list --since 2d'); assert.equal(error.details.submission_allowed, false); assert.ok(error.details.dashboard_url);
+      assert.equal(error.message, `${CHECK_FIRST}\nThis quote expired at ${expiry}, so its submission cannot be recovered with it. Check evolink tasks list --since 2d first to see whether it went through; only if it did not, estimate it again and, after the user approves, submit it as a new generation. Nothing was submitted.`);
+      assert.equal(error.details.next_step, `${CHECK_FIRST} evolink tasks list --since 2d`); assert.equal(error.details.submission_allowed, false); assert.ok(error.details.dashboard_url);
       return true;
     });
   }
@@ -357,7 +360,7 @@ test('finishing a batch with tasks resume follows the same rule: past the expiry
     f.delta = delta; f.reset();
     await assert.rejects(at(f, saved.expires_at + offset, () => f.media.resume(quote.quote_id)), error => {
       assert.equal(error.code, 'quote_expired', `${offset} ${delta}`);
-      assert.equal(error.message, `This quote expired at ${expiry}, so its batch cannot be finished with it. Check evolink tasks batch --ids ${kept} and evolink tasks list --since 2d first to see which inputs went through; use only the current replacement offered by the original batch. Do not start a separate batch. Nothing was submitted.`);
+      assert.equal(error.message, `${CHECK_FIRST}\nThis quote expired at ${expiry}, so its batch cannot be finished with it. Check evolink tasks batch --ids ${kept} and evolink tasks list --since 2d first to see which inputs went through; use only the current replacement offered by the original batch. Do not start a separate batch. Nothing was submitted.`);
       assert.deepEqual(error.details.task_ids, [kept]);
       assert.deepEqual(error.details.replacement.original_indices,[1]);
       assert.match(error.details.next_step,/After the user approves/);
@@ -374,6 +377,90 @@ test('finishing a batch with tasks resume follows the same rule: past the expiry
   assert.deepEqual(finished.items.map(item => item.submission_state), ['accepted']);
   assert.ok([...f.keyTasks.values()].every(n => n === 1)); assert.equal(f.tasks.size, 2);
   f.delta = 0;
+});
+
+test('tasks resume says to check the original tasks first unless everything was accepted; a first submission does not', async t => {
+  const f = await gateway(t), resume = quote => f.media.resume(quote.quote_id);
+  const noticed = (message, details, label) => {
+    assert.ok(message.startsWith(`${CHECK_FIRST}\n`), `${label}: ${message}`);
+    assert.ok(details.next_step.startsWith(CHECK_FIRST), label);
+    for (const step of [details.text, details.error?.next_step]) if (step) assert.ok(step.startsWith(CHECK_FIRST), `${label}: ${step}`);
+    assert.equal(details.charged, 'unknown', label);
+  };
+  const batchOf = (...prompts) => f.media.estimate({ model: SEEDREAM, inputs: prompts.map(prompt => ({ prompt })) });
+  const quiet = value => assert.ok(!JSON.stringify(value).includes(CHECK_FIRST));
+  // One input was accepted and one can still be finished. Finishing it is refused, now and when the batch is read again.
+  const batch = await batchOf('first', 'second [ratelimit]');
+  const first = await f.media.generate('image', batch.quote_id, { confirmed: true });
+  assert.equal(first.submission_state, 'partial'); quiet(first);
+  f.refusal = 'second';
+  for (const label of ['partial', 'partial, read again']) {
+    const part = await resume(batch);
+    noticed(part.text, part, label);
+    assert.equal(part.submission_state, 'partial'); assert.deepEqual(part.task_ids, first.task_ids);
+  }
+  f.refusal = undefined;
+  const other = await batchOf('third', 'fourth [ratelimit]');
+  assert.equal((await f.media.generate('image', other.quote_id, { confirmed: true })).submission_state, 'partial');
+  f.recovered = true;
+  const whole = await resume(other);
+  assert.equal(whole.submission_state, 'accepted'); assert.equal(whole.task_ids.length, 2); quiet(whole);
+  const reread = await resume(other);
+  assert.equal(reread.tasks.length, 2); quiet(reread);
+  f.recovered = false;
+  // Both answers were lost: nothing is sent again, and the refusal to continue carries the reminder too.
+  const lost = await batchOf('fifth [lost]', 'sixth [lost]');
+  await assert.rejects(f.media.generate('image', lost.quote_id, { confirmed: true }), error => (quiet([error.message, error.details]), true));
+  const sent = f.posts.length;
+  await assert.rejects(resume(lost), error => {
+    noticed(error.message, error.details, 'lost'); assert.equal(error.code, 'batch_check_required');
+    return true;
+  });
+  assert.equal(f.posts.length, sent); assert.equal(f.tasks.size, 5);
+
+  const single = await f.media.estimate({ model: SEEDREAM, input: { prompt: 'single [lost]' } });
+  await assert.rejects(f.media.generate('image', single.quote_id, { confirmed: true }));
+  f.refusal = true;
+  const plain = await f.media.resumeQuote(single.quote_id).catch(error => error), posts = f.posts.length;
+  await assert.rejects(resume(single), error => {
+    noticed(error.message, error.details, 'single');
+    assert.equal(error.message, `${CHECK_FIRST}\n${plain.message}`);
+    assert.deepEqual([error.code, error.exitCode, error.details.submission_state], [plain.code, plain.exitCode, 'outcome_unknown']);
+    return true;
+  });
+  assert.equal(f.posts.length, posts + 1);
+  f.refusal = undefined;
+  const recovered = await resume(single);
+  assert.ok(f.tasks.has(recovered.task_id)); quiet(recovered); assert.equal(f.tasks.size, 6);
+
+  // The replay found the original task and only reading it failed: that error names the task. An internal error stays itself too.
+  const found = await f.media.estimate({ model: SEEDREAM, input: { prompt: 'found [lost]' } });
+  await assert.rejects(f.media.generate('image', found.quote_id, { confirmed: true }));
+  const { load } = f.media, { call } = f.client, broken = new TypeError('unreadable');
+  f.media.load = async () => { throw broken; };
+  await assert.rejects(resume(found), error => error === broken && error.message === 'unreadable');
+  f.media.load = async () => { throw new CliError('login_required', 'Sign in first.', {}, 77); };
+  await assert.rejects(resume(found), error => {
+    noticed(error.message, error.details, 'login'); assert.deepEqual([error.code, error.exitCode], ['login_required', 77]);
+    return true;
+  });
+  f.media.load = load;
+  f.client.call = async function (name, ...rest) {
+    if (name === 'generate_image') throw new CliError('task_response_invalid', 'Accepted, but unread.', { submission_state: 'accepted', task_id: 'task-1', charged: 'unknown' });
+    return call.call(this, name, ...rest);
+  };
+  await assert.rejects(resume(found), error => {
+    assert.equal(error.message, 'Accepted, but unread.'); assert.equal(error.details.recovery, 'evolink tasks get task-1'); quiet(error.details);
+    return true;
+  });
+  f.client.call = call;
+
+  // The first submission has its own receipt and keeps its words, whether it was refused or not.
+  const fresh = await f.media.estimate({ model: SEEDREAM, input: { prompt: 'fresh [balance]' } });
+  await assert.rejects(f.media.generate('image', fresh.quote_id, { confirmed: true }), error => {
+    assert.equal(error.details.charged, 'no'); quiet([error.message, error.details]);
+    return true;
+  });
 });
 
 test(`seed ${SEED}: one batch quote prices each of 1-50 inputs and the total exactly, and approves only those inputs`, async t => {
