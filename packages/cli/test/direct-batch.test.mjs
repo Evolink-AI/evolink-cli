@@ -152,6 +152,9 @@ async function gateway(t) {
       return send(f.creditFault, { error: { code: 'service_unavailable' } }, { 'Retry-After': '0' });
     if (url.pathname === '/v1/credits' && f.offline) return send(503, { error: { code: 'service_unavailable' } });
     if (url.pathname === '/v1/credits') return send(200, { success: true, data: { user: { remaining_credits: f.balance ?? 1_000_000 }, token: { unlimited_credits: true, ...(req.headers['x-evo-batch-identity'] === 'v1' ? { billing_key_ref: f.ref } : {}) } } });
+    if (f.readFault === 'disconnect' && url.pathname.startsWith('/v1/tasks/')) return req.socket.destroy();
+    if (f.readFault && url.pathname.startsWith('/v1/tasks/'))
+      return send(f.readFault, { error: { code: 'read_fault', message: 'The task could not be read.' } }, { 'Retry-After': '0' });
     if (url.pathname === '/v1/tasks/batch') return send(200, { data: JSON.parse(body).task_ids.flatMap(id => f.tasks.has(id) ? [f.tasks.get(id)] : []) });
     if (url.pathname.startsWith('/v1/tasks/')) {
       const id = decodeURIComponent(url.pathname.slice('/v1/tasks/'.length));
@@ -461,6 +464,89 @@ test('tasks resume says to check the original tasks first unless everything was 
     assert.equal(error.details.charged, 'no'); quiet([error.message, error.details]);
     return true;
   });
+});
+
+/** Reads a saved quote with `tasks resume` through every way a read can fail, with and without the reminder. Nothing may be submitted. */
+function unreadable(f) {
+  const { access } = f.client.credentials;
+  const generate = quote => f.media.generate('image', quote.quote_id, { confirmed: true });
+  const ask = (id, how = 'resume') => f.media[how](id).then(() => assert.fail('This must fail.'), error =>
+    ({ code: error.code, message: error.message, exitCode: error.exitCode, details: error.details }));
+  const kept = (error, original, label) => {
+    assert.deepEqual(error, original, label); assert.equal(error.details?.submission_state, undefined, label);
+  };
+  const reminded = (error, original, label) => {
+    assert.equal(error.message, `${CHECK_FIRST}\n${original.message}`, label);
+    assert.deepEqual([error.code, error.exitCode, error.details.charged], [original.code, original.exitCode, 'unknown'], label);
+  };
+  async function reads(id, check, label, faults = [429, 401, 403, 503, 'login']) {
+    const posts = f.posts.length;
+    for (const fault of faults) {
+      if (fault === 'login') f.client.credentials.access = async () => { throw new CliError('login_required', 'Sign in first.', {}, 77); };
+      else f.readFault = fault;
+      check(await ask(id), await ask(id, 'resumeQuote'), `${label} ${fault}`);
+      f.client.credentials.access = access; f.readFault = undefined;
+    }
+    assert.equal(f.posts.length, posts, label);
+  }
+  return { generate, ask, kept, reminded, reads };
+}
+
+test('tasks resume keeps the original error when only reading fails, once every input has its task', async t => {
+  const f = await gateway(t), { generate, ask, kept, reads } = unreadable(f);
+  const single = await f.media.estimate({ model: SEEDREAM, input: { prompt: 'one' } });
+  assert.ok((await generate(single)).task_id);
+  await reads(single.quote_id, kept, 'single', [429, 401, 403, 503, 'disconnect', 'login']);
+
+  const whole = await f.media.estimate({ model: SEEDREAM, inputs: [{ prompt: 'two' }, { prompt: 'three' }] });
+  assert.equal((await generate(whole)).submission_state, 'accepted');
+  await reads(whole.quote_id, kept, 'batch');
+
+  // A replacement finishes a batch the balance stopped. Its original then answers from the saved receipts of both.
+  const original = await f.media.estimate({ model: SEEDREAM, inputs: [{ prompt: 'four' }, { prompt: 'five' }] });
+  f.balance = 2.05;
+  assert.equal((await generate(original)).task_ids.length, 1);
+  f.balance = 100; f.delta = 10000; f.reset();
+  const { details: { replacement } } = await ask(original.quote_id);
+  assert.equal((await generate(replacement)).batch_summary.all_accepted, true);
+  await reads(replacement.quote_id, kept, 'replacement');
+  const answer = await ask(original.quote_id);
+  assert.equal(answer.code, 'replacement_submitted');
+  kept(answer, await ask(original.quote_id, 'resumeQuote'), 'original');
+  // Its own receipts are enough when the record of the original batch is gone.
+  await fs.rm(f.state.file('quotes', original.quote_id));
+  await reads(replacement.quote_id, kept, 'replacement alone');
+});
+
+test('tasks resume keeps the reminder when reading fails for a batch accepted in part or a quote it cannot read', async t => {
+  const f = await gateway(t), { generate, ask, reminded, reads } = unreadable(f);
+  // Closed for good with one input accepted and one refused: saved as submitted, but only part of it was accepted.
+  const closed = await f.media.estimate({ model: SEEDREAM, inputs: [{ prompt: 'one' }, { prompt: 'two [denied]' }] });
+  assert.equal((await generate(closed)).submission_state, 'partial');
+  assert.equal((await f.state.read('quotes', closed.quote_id)).state, 'submitted');
+  assert.ok((await f.media.resume(closed.quote_id)).text.startsWith(CHECK_FIRST));
+  await reads(closed.quote_id, reminded, 'closed in part');
+
+  // Three generations: the last was accepted whole, but the one before it still holds an input whose outcome is unknown.
+  const root = await f.media.estimate({ model: 'gpt-image-2', inputs: ['three', 'four', 'five', 'six [lost]', 'seven'].map(prompt => ({ prompt, size: '1:1' })) });
+  f.balance = 40;
+  assert.deepEqual((await generate(root)).batch_summary.remaining_indices, [2, 3, 4]);
+  f.balance = 1000; f.delta = 10000; f.reset();
+  const { details: { replacement: second } } = await ask(root.quote_id);
+  assert.deepEqual((await generate(second)).batch_summary.unknown_indices, [3]);
+  f.recovered = true;
+  const { details: { replacement: third } } = await ask(second.quote_id);
+  assert.deepEqual(third.original_indices, [4]);
+  const last = await generate(third);
+  assert.equal(last.task_ids.length, 1); assert.deepEqual(last.batch_summary.unknown_indices, [3]);
+  assert.ok((await f.media.resume(third.quote_id)).text.startsWith(CHECK_FIRST));
+  await reads(third.quote_id, reminded, 'third generation');
+  reminded(await ask(root.quote_id), await ask(root.quote_id, 'resumeQuote'), 'first generation');
+
+  const missing = '00000000-0000-4000-8000-000000000000';
+  reminded(await ask(missing), await ask(missing, 'resumeQuote'), 'missing');
+  await fs.writeFile(f.state.file('quotes', closed.quote_id), '{');
+  reminded(await ask(closed.quote_id), await ask(closed.quote_id, 'resumeQuote'), 'unreadable');
 });
 
 test(`seed ${SEED}: one batch quote prices each of 1-50 inputs and the total exactly, and approves only those inputs`, async t => {

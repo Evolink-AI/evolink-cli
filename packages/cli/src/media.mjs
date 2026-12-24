@@ -349,7 +349,7 @@ export class Media {
   // Resolve the original quote even for older on-disk children. Recheck this
   // chain under the lock: a parent refresh may have revoked a child meanwhile.
   async batchFamily(id) {
-    let row = await this.state.read('quotes', id);
+    let row = await this.state.read('quotes', id), openInputs = false;
     const seen = new Set();
     while (row?.parent_quote) {
       const parent = await this.state.read('quotes', row.parent_quote);
@@ -358,8 +358,10 @@ export class Media {
         'batch_check_required', 'The original batch cannot verify this replacement. Resume the original batch and check the current offer.', dashboardCheck());
       seen.add(row.id);
       row = parent;
+      // Refused ('blocked') and unverified ('unknown') inputs stay with the original; a replacement never holds them.
+      openInputs ||= !!row.batch_record.items?.some(item => typeof item === 'string');
     }
-    return { lock: this.intentOf(row ?? { id }), started: row?.approved_at };
+    return { lock: this.intentOf(row ?? { id }), started: row?.approved_at, openInputs };
   }
   // Rebuild the display from verified journal rows under the original intent lock.
   // Never count copied exposure a second time or infer a missing receipt from a task count.
@@ -942,11 +944,20 @@ export class Media {
       const { text, data } = repeatNotice(result.text ?? '', result, list);
       return { ...data, text };
     } catch (error) {
-      if (!(error instanceof CliError) || error.details?.submission_state === 'accepted') throw error;
+      // Every input already has its task, so this only read them: the error is about reading, not about a submission.
+      if (!(error instanceof CliError) || error.details?.batch_summary?.all_accepted || await this.allAccepted(id)) throw error;
       const { text, data } = repeatNotice(error.message, error.details ?? {}, list);
       if (data.text) data.text = repeatNotice(data.text, {}, list).text;
       throw new CliError(error.code, text, data, error.exitCode);
     }
+  }
+  /** Whether the saved receipts hold a task for every input. Read without the login, which may be what failed. */
+  async allAccepted(id) {
+    const quote = await this.state.read('quotes', id).catch(() => undefined);
+    if (!quote || !isBatch(quote)) return !!quote?.task_id;
+    if (quote.task_ids?.length !== quote.args.inputs.length) return false;
+    const family = await this.batchFamily(id).catch(() => undefined);
+    return !family?.openInputs;
   }
   async resumeQuote(id) {
     const quote = await this.load(id, true);
