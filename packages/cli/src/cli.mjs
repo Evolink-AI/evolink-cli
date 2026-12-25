@@ -53,9 +53,9 @@ Examples:
 
 const HELP = `EvoLink CLI ${CLI_VERSION} (Node.js 22+)
 
-  setup [--agent NAME] [--no-browser] [--timeout SECONDS]
+  setup [--agent NAME] [--no-browser] [--timeout SECONDS] [--src CODE]
                                  Reuse or finish login, install skills and verify (free)
-  auth login [--no-browser] [--timeout SECONDS]
+  auth login [--no-browser] [--timeout SECONDS] [--src CODE]
                                  Sign in; keep this command running for the callback
   auth status | auth logout      Check the saved login offline, or revoke it
   balance                        Verify connection and account balance (free)
@@ -125,6 +125,8 @@ other commands except auth status print one stderr line, at most once a day, whe
 newer release exists. EVOLINK_CLI_UPDATE_CHECK=0 turns these npm registry checks off.
 
 Login timeout: 30-900 seconds, default 180. On SSH, forward the callback port.
+--src is the entry code of a command copied from an EvoLink page: keep it as it is.
+It counts, with your account, where new logins come from. It is optional.
 The CLI verifies skill files; your assistant must confirm it loads evolink-cli.
 Quotes are current for at most 24 hours, never beyond the returned approval expiry.
 generate estimates again before submitting: the same input at the approved price or
@@ -147,7 +149,7 @@ const NO_UPDATE_NOTICE = new Set(['setup', 'doctor', 'auth login', 'auth status'
 const OPTIONS = Object.fromEntries(['server', 'api-url', 'files-url', 'previous-task', 'query', 'type', 'limit', 'model', 'modality', 'view', 'product-id', 'operation', 'lifecycle', 'input', 'input-file', 'inputs-file', 'prompt', 'media-seconds',
   'pricing-source', 'pricing-parameters', 'refresh-quote', 'max-cost-usd', 'approve-total-usd', 'quote', 'timeout', 'status', 'since', 'until', 'page', 'ids', 'references', 'max-pages', 'output', 'output-dir', 'template', 'index', 'upload-path', 'agent',
   'ad', 'mode', 'versions', 'language', 'selling-points', 'recipient', 'end-card-line1', 'end-card-line2', 'hook-style', 'keep-from', 'keep-to',
-  'reference', 'product', 'character', 'resolution', 'locale', 'after', 'section', 'run', 'seconds', 'keyframes', 'quality', 'aspect-ratio', 'creator-images', 'step', 'purpose', 'target-file', 'attempt'].map(k => [k, { type: 'string' }]));
+  'reference', 'product', 'character', 'resolution', 'locale', 'after', 'section', 'run', 'seconds', 'keyframes', 'quality', 'aspect-ratio', 'creator-images', 'step', 'purpose', 'target-file', 'attempt', 'src'].map(k => [k, { type: 'string' }]));
 OPTIONS.photo = { type: 'string', multiple: true };
 OPTIONS['hook-style'] = { type: 'string', multiple: true };
 for (const k of ['json', 'token-stdin', 'no-browser', 'replace-modified', 'confirm', 'strict-budget', 'skip-estimate', 'wait', 'all', 'resume', 'help', 'version']) OPTIONS[k] = { type: 'boolean' };
@@ -162,8 +164,8 @@ function number(value, name, min, max, integer = false) {
 export function validateCommand(args, options) {
   const [command, action] = args;
   const routes = {
-    setup: [1, 'agent', 'no-browser', 'timeout'],
-    'auth login': [2, 'no-browser', 'timeout'], 'auth status': [2], 'auth logout': [2], balance: [1],
+    setup: [1, 'agent', 'no-browser', 'timeout', 'src'],
+    'auth login': [2, 'no-browser', 'timeout', 'src'], 'auth status': [2], 'auth logout': [2], balance: [1],
     'models search': [2, 'query', 'type', 'limit', 'page'], 'models show': [3], 'models schema': [3],
     'models pricing': [2, 'model', 'modality', 'view', 'product-id', 'operation', 'lifecycle'],
     'models recommend': [2, 'type', 'query', 'references', 'limit'], 'docs search': [2, 'query', 'type', 'limit'],
@@ -305,7 +307,7 @@ export async function dispatch(positionals, options, { state, server, credential
   const [command, action, id] = positionals;
   const media = new Media({ client, state, server });
   if (command === 'auth') {
-    if (action === 'login') return credentials.login({ noBrowser: options['no-browser'], timeout: options.timeout === undefined ? undefined : Number(options.timeout) * 1000, signal, progress, update });
+    if (action === 'login') return credentials.login({ noBrowser: options['no-browser'], timeout: options.timeout === undefined ? undefined : Number(options.timeout) * 1000, signal, progress, update, src: options.src });
     if (action === 'status') return credentials.status();
     if (action === 'logout') return credentials.logout();
   }
@@ -385,7 +387,7 @@ export async function dispatch(positionals, options, { state, server, credential
   if (command === 'skills' && action === 'install') return installSkill({ home: skillHome, agent: options.agent, replaceModified: options['replace-modified'] });
   if (command === 'skills' && action === 'status') return skillStatus({ home: skillHome, agent: options.agent });
   if (command === 'setup') return setup({ state, server, credentials, client, agent: options.agent, skillHome,
-    noBrowser: options['no-browser'], timeout: options.timeout === undefined ? undefined : Number(options.timeout) * 1000, signal, progress, update });
+    noBrowser: options['no-browser'], timeout: options.timeout === undefined ? undefined : Number(options.timeout) * 1000, signal, progress, update, src: options.src });
   if (command === 'doctor') return doctor({ state, server, credentials, client, agent: options.agent, skillHome, update });
   if ((command === 'workflow' || command === 'video') && workflows) {
     if (command === 'workflow' && action === 'deliver') {
@@ -454,7 +456,9 @@ export async function main(argv = process.argv.slice(2), io = { stdout: process.
   };
   try {
     let positionals;
-    try { ({ values: options, positionals } = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true, strict: true })); }
+    // An entry code that is missing is as good as a wrong one: it is ignored and never stops a login.
+    const args = argv.map((arg, i) => arg === '--src' && (argv[i + 1] === undefined || argv[i + 1].startsWith('-')) ? '--src=' : arg);
+    try { ({ values: options, positionals } = parseArgs({ args, options: OPTIONS, allowPositionals: true, strict: true })); }
     catch { throw new CliError('invalid_option', 'Invalid command option. Run evolink --help.'); }
     if (options.version) {
       checkUpdate();

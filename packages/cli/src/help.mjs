@@ -9,7 +9,8 @@ const media = choice(['image', 'video', 'audio']);
 const allMedia = choice(['image', 'video', 'audio', 'all']);
 const time = string('Creation time: ISO 8601, Unix seconds, or relative 30m, 2h, 1d.');
 const agent = string('all, codex, claude-code, cursor, gemini, opencode, copilot, openclaw, hermes');
-const login = { 'no-browser': flag, timeout: integer(30, 900, 180) };
+const login = { 'no-browser': flag, timeout: integer(30, 900, 180),
+  src: string('Entry code of a command copied from an EvoLink page; keep it as it is. Optional: it counts, with your account, where new logins come from.') };
 const COMMANDS = {
   setup: ['[options]', 'Reuse or finish login, install and verify the skill. Free.', { agent, ...login }],
   'auth login': ['[options]', 'Browser OAuth login. Keep the command running until the callback completes.', login],

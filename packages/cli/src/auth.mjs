@@ -5,7 +5,8 @@ import { authorize, refresh, metadata } from './oauth.mjs';
 import { updateAdvice } from './update.mjs';
 import { hash } from './state.mjs';
 import { authFetch, ISSUER, SERVER, SITE } from './network.mjs';
-import { CliError, requireThat } from './errors.mjs';
+import { entryCode, reportEntry } from './entry-source.mjs';
+import { CliError, requireThat, retryWith, tryAgain } from './errors.mjs';
 
 /** A local wait with less time left than this does not start a token renewal. */
 export const REFRESH_MIN_MS = 3_000;
@@ -63,6 +64,7 @@ export class OAuthProvider {
     const prior = await this.vault.read();
     // A refresh keeps the original sign-in time; status shows it as logged_in_at.
     const loggedInAt = this.newLogin ? new Date().toISOString() : prior?.logged_in_at;
+    this.accessToken = tokens.access_token;
     await this.vault.write({ tokens, binding: this.newLogin ? randomUUID() : prior?.binding || randomUUID(),
       expires_at: Date.now() + (tokens.expires_in ?? 300) * 1000, ...(loggedInAt ? { logged_in_at: loggedInAt } : {}) });
   }
@@ -130,8 +132,8 @@ export async function callbackListener({ state, issuer, timeout = 180_000, signa
     return;
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
-  const timer = setTimeout(() => { settled = true; rejectCode(new CliError('login_timeout', 'Login timed out. Start a new login and use its new browser link.', { recovery: 'evolink auth login', timeout_seconds: timeout / 1000 })); }, timeout);
-  const abort = () => { settled = true; rejectCode(new CliError('interrupted', 'Login interrupted. Start a new login when ready.', { recovery: 'evolink auth login' }, 130)); };
+  const timer = setTimeout(() => { settled = true; rejectCode(tryAgain('login_timeout', 'Login timed out.', 'Start a new login and use its new browser link.', { recovery: 'evolink auth login', timeout_seconds: timeout / 1000 })); }, timeout);
+  const abort = () => { settled = true; rejectCode(tryAgain('interrupted', 'Login interrupted.', 'Start a new login when ready.', { recovery: 'evolink auth login' }, 130)); };
   signal?.addEventListener('abort', abort, { once: true });
   if (signal?.aborted) abort();
   return { redirectUrl: `http://127.0.0.1:${server.address().port}/oauth/callback`, code,
@@ -142,6 +144,7 @@ export class Credentials {
   constructor({ server, state, vault = new Vault(server, state), fetchFn, token }) {
     this.server = server; this.state = state; this.vault = vault;
     this.fetchFn = authFetch(server, fetchFn);
+    this.serviceFetch = fetchFn;
     this.token = token;
   }
   lock(fn) { return this.state.lock(`auth-${hash(this.server.href)}`, fn); }
@@ -172,10 +175,13 @@ export class Credentials {
       return { access_token: saved.tokens.access_token, binding: saved.binding };
     });
   }
-  async login({ noBrowser = false, timeout = 180_000, progress = () => {}, browser = openBrowser, signal, update } = {}) {
+  async login({ noBrowser = false, timeout = 180_000, progress = () => {}, browser = openBrowser, signal, update, src } = {}) {
     requireThat(!this.token, 'invalid_option', 'auth login cannot use --token-stdin.');
     requireThat(Number.isInteger(timeout) && timeout >= 30_000 && timeout <= 900_000, 'invalid_option', 'Login timeout must be between 30 and 900 seconds.');
-    return this.lock(async () => {
+    // The code of the page this command was copied from. Until the login is there, every way out hands it back.
+    const code = entryCode(src);
+    let newToken;
+    const finish = async () => {
       // The registry request runs alongside the browser approval and never changes the login outcome.
       const updating = update?.().catch(() => undefined);
       progress('Login: preparing browser authorization.');
@@ -204,6 +210,7 @@ export class Credentials {
           result = await authorize(provider, this.fetchFn, authorizationCode);
         }
         requireThat(result === 'AUTHORIZED', 'login_failed', 'Login could not finish.');
+        newToken = provider.accessToken;
         progress('Login: complete. Verify the connection with evolink balance --json.');
         const outcome = { authenticated: true, server: this.server.href, credential_storage: 'os_keyring' };
         // Say now when this release is behind, while the terminal is still in front of the user.
@@ -220,7 +227,16 @@ export class Credentials {
         if (hint) progress(hint);
         throw error;
       } finally { await listener.close(); }
-    });
+    };
+    let outcome;
+    try { outcome = await this.lock(finish); }
+    catch (error) {
+      if (code && !newToken) retryWith(error, `evolink auth login${noBrowser ? ' --no-browser' : ''} --src ${code}`);
+      throw error;
+    }
+    // Once, for this login only, and outside the lock: other commands do not wait for a statistic.
+    if (code) await reportEntry({ server: this.server, token: newToken, src: code, fetchFn: this.serviceFetch, signal });
+    return outcome;
   }
   /** Offline view of the saved login. The access token renews itself before each command, so an elapsed
    * access_token_expires_at is not an expired login; only a failed renewal (login_expired) is. */

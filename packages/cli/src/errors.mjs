@@ -8,6 +8,21 @@ export class CliError extends Error {
   }
 }
 
+/** A failure whose last sentence asks for a new try. That sentence gives way to the full command when there is one. */
+export function tryAgain(code, message, again, details, exitCode) {
+  const error = new CliError(code, `${message} ${again}`, details, exitCode);
+  error.reason = message;
+  return error;
+}
+
+// Kept apart from the error: any error may get one, and only the commands built here are shown as they are.
+const retryCommands = new WeakMap();
+/** Adds the full command to try again with. It holds an entry code (--src), which cleaning would take for an address. */
+export function retryWith(error, command) {
+  if (error && typeof error === 'object' && !retryCommands.has(error)) retryCommands.set(error, command);
+  return error;
+}
+
 export function requireThat(condition, code, message, details) {
   if (!condition) throw new CliError(code, message, details);
 }
@@ -53,11 +68,18 @@ export function safeText(text) {
 }
 
 export function errorView(error) {
+  const command = retryCommands.get(error);
+  if (!command) return cleanView(error);
+  const { message, details, ...view } = cleanView(error, error.reason);
+  return { ...view, message: `${message} To try again, run:\n${command}`, details: { ...details, recovery: command } };
+}
+
+function cleanView(error, message) {
   error = fileError(error);
   if (!(error instanceof CliError)) {
     return { code: 'request_failed', message: 'The operation failed. Retry free queries; use the saved quote to recover a submission.' };
   }
-  return { code: error.code, message: safeMessage(error.message), ...(error.details ? { details: safeDetails(error.details) } : {}) };
+  return { code: error.code, message: safeMessage(message ?? error.message), ...(error.details ? { details: safeDetails(error.details) } : {}) };
 }
 
 function safeDetails(value, depth = 0, seen = new WeakSet(), key = '') {

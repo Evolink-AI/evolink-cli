@@ -319,10 +319,51 @@ const mutants = [
   ['attribution-source-header', 'src/platform/core/src/services/api-client.js', "headers['X-EvoLink-Source'] = WORKFLOW_CALL_SOURCE;", ''],
   ['attribution-source-everywhere', 'src/platform/core/src/services/api-client.js', 'if (options.workflow) {', "headers['X-EvoLink-Source'] = WORKFLOW_CALL_SOURCE; if (options.workflow) {"],
   ['attribution-source-on-every-call', 'src/platform/core/src/services/http-policy.js', "'X-Evo-Tool': tool,", "'X-Evo-Tool': tool, 'X-EvoLink-Source': WORKFLOW_CALL_SOURCE,"],
+  // Entry codes (--src): reported once after a new login, and handed back in full while there is none.
+  ['entry-code-form', 'src/entry-source.mjs', "typeof value === 'string' && CODE.test(value)", "typeof value === 'string'"],
+  ['entry-no-code', 'src/auth.mjs', 'if (code) await reportEntry(', 'await reportEntry('],
+  ['entry-inside-the-lock', 'src/auth.mjs', 'outcome = await this.lock(finish);', 'outcome = await this.lock(async () => { const done = await finish(); if (code) await reportEntry({ server: this.server, token: newToken, src: code, fetchFn: this.serviceFetch, signal }); return done; }); return outcome;'],
+  ['entry-another-token', 'src/auth.mjs', 'token: newToken, src: code', "token: 'another', src: code"],
+  ['entry-kept', 'src/auth.mjs', 'const code = entryCode(src);', "const code = entryCode(src) ?? (await this.state.read('entry', 'src'))?.src; if (code) await this.state.write('entry', 'src', { src: code });"],
+  ['entry-redirect', 'src/entry-source.mjs', "redirect: 'error'", "redirect: 'follow'"],
+  ['entry-deadline', 'src/entry-source.mjs', 'timer = setTimeout(stop, timeout);', ''],
+  ['entry-interrupt', 'src/entry-source.mjs', "signal?.addEventListener('abort', stop, { once: true });", ''],
+  ['entry-failure-thrown', 'src/entry-source.mjs', 'request().catch(() => false)', 'request()'],
+  ['entry-keeps-running', 'src/entry-source.mjs', 'if (!settled) abandoned++;', ''],
+  ['entry-retry-login', 'src/auth.mjs', 'if (code && !newToken) retryWith(', 'if (false) retryWith('],
+  ['entry-retry-after-the-login', 'src/auth.mjs', 'if (code && !newToken) retryWith(', 'if (code) retryWith('],
+  ['entry-retry-browser', 'src/auth.mjs', "`evolink auth login${noBrowser ? ' --no-browser' : ''} --src ${code}`", '`evolink auth login --src ${code}`'],
+  ['entry-setup-code', 'src/setup.mjs', 'progress, src: code });', 'progress });'],
+  ['entry-setup-recovery', 'src/setup.mjs', "code && !signedIn && !connected ? ` --src ${code}` : ''", "''"],
+  ['entry-setup-after-the-login', 'src/setup.mjs', "code && !signedIn && !connected ? ` --src ${code}` : ''", "code ? ` --src ${code}` : ''"],
+  ['entry-setup-new-login-only', 'src/setup.mjs', "code && !signedIn && !connected ? ` --src ${code}` : ''", "code && !connected ? ` --src ${code}` : ''"],
+  ['entry-setup-saved-login', 'src/setup.mjs', "code && !signedIn && !connected ? ` --src ${code}` : ''", "code && !signedIn ? ` --src ${code}` : ''"],
+  ['entry-setup-error', 'src/setup.mjs', 'if (code && !signedIn && !connected) retryWith(error, recovery());', ''],
+  ['entry-setup-busy', 'src/setup.mjs', 'throw code && !signedIn && !connected ? retryWith(error, recovery()) : error;', 'throw error;'],
+  ['entry-command-cleaned', 'src/errors.mjs', 'run:\\n${command}`', 'run:\\n${safeMessage(command)}`'],
+  ['entry-recovery-cleaned', 'src/errors.mjs', 'recovery: command }', 'recovery: safeMessage(command) }'],
+  ['entry-rest-not-cleaned', 'src/errors.mjs', 'safeMessage(message ?? error.message)', '(message ?? error.message)'],
+  ['entry-old-sentence', 'src/errors.mjs', 'cleanView(error, error.reason)', 'cleanView(error)'],
+  ['entry-option-without-code', 'src/cli.mjs', "argv.map((arg, i) => arg === '--src' && (argv[i + 1] === undefined || argv[i + 1].startsWith('-')) ? '--src=' : arg)", 'argv'],
+  ['entry-any-command', 'src/cli.mjs', "'auth status': [2],", "'auth status': [2, 'src'],"],
 ];
 
 // Mutants of the update, login, local-wait and quote-refresh changes run only the test that covers them, which keeps the CI matrix fast.
 const PATTERNS = {
+  ...Object.fromEntries(Object.entries({
+    '^a code is 1 to 96|^anything that is not a code': ['entry-code-form', 'entry-no-code'],
+    '^a new login reports its code once|^a report that fails': ['entry-inside-the-lock', 'entry-another-token', 'entry-redirect', 'entry-failure-thrown'],
+    '^a code belongs to one command': ['entry-kept'],
+    '^a report is given up': ['entry-deadline', 'entry-interrupt', 'entry-keeps-running'],
+    '^a login that stops': ['entry-retry-login', 'entry-retry-browser', 'entry-old-sentence'],
+    '^a login that is there': ['entry-retry-after-the-login'],
+    '^setup reports a new login': ['entry-setup-code'],
+    '^setup that stops': ['entry-setup-recovery', 'entry-setup-error'],
+    '^once there is a login': ['entry-setup-after-the-login', 'entry-setup-new-login-only', 'entry-setup-saved-login'],
+    '^a state another command holds': ['entry-setup-busy'],
+    '^only the command is shown': ['entry-command-cleaned', 'entry-recovery-cleaned', 'entry-rest-not-cleaned'],
+    '^the command itself: a code': ['entry-option-without-code', 'entry-any-command'],
+  }).flatMap(([pattern, names]) => names.map(name => [name, pattern]))),
   ...Object.fromEntries(['approval-price-rise', 'approval-input-change', 'approval-same-price-refused',
     'approval-lower-price-refused', 'approval-rules-version-refused', 'approval-account-same-price-refused',
     'approval-fingerprint-unchecked'].map(name => [name, '^seed 20261015:|^a quote holds for 24 hours'])),
@@ -484,6 +525,7 @@ for (const [name, file, before, after] of selected) {
       : name.startsWith('workflow-') ? ['workflow.test.mjs']
       : name.startsWith('ad-refresh-') ? ['ad-refresh.test.mjs']
       : name.startsWith('balance-short-') ? ['balance-shortfall.test.mjs']
+      : name.startsWith('entry-') ? ['entry-source.test.mjs']
       : name.startsWith('account-pricing-') ? ['account-pricing.test.mjs']
       : ['media.test.mjs', 'auth.test.mjs', 'acceptance.test.mjs', 'readiness.test.mjs', 'setup.test.mjs', 'skills.test.mjs'];
     const tests = files.map(n => path.join(home, 'test', n));
