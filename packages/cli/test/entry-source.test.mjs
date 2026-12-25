@@ -303,7 +303,8 @@ test('once there is a login, a later failure asks to try again as it always did,
       pc.beforeCall = async name => { if (name === failing) throw new CliError('connection_failed', 'Temporarily unavailable. Retry evolink balance --json.'); };
       const result = await pc.setup({ src });
       assert.deepEqual(pc.codes(), src && !saved ? [src] : []);
-      return JSON.parse(JSON.stringify(result).replaceAll(pc.home, '').replaceAll(pc.f.server.origin, '').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'TIME'));
+      // Inside JSON a Windows path has its backslashes doubled.
+      return JSON.parse(JSON.stringify(result).replaceAll(JSON.stringify(pc.home).slice(1, -1), '').replaceAll(pc.f.server.origin, '').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'TIME'));
     }));
     assert.equal(results[0].ok, false);
     assert.deepEqual(results[1], results[0], `${failing}, saved login: ${saved}`);
