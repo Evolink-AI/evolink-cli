@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "repository": "Evolink-AI/evolink-mcp",
-  "baseline": "8772973bcf9f3e5242081c4f826235ef99a3715e",
+  "baseline": "e069f8765a4bc28ef3a688312c1f2436d49768bf",
   "dirty": false,
-  "source_sha256": "36012fb14aaca4c262fec6327d7a1c16da3bf890cce114be19a35c99cca48921",
+  "source_sha256": "c77861698d9220b58cd77001b552f941d7637dab7ad0aec361d21d20c44da037",
   "files": {
     "packages/core/src/accepted-new.ts": "6e136ff28561fe1188bec8da34e6fe83b7f048074858b67071c0b97164d90d22",
     "packages/core/src/branding.ts": "534b944a1370f210a3858c1a85b1a23071aca8e26b7a3e70e4d859ba5b152ff7",
@@ -66,7 +66,7 @@
     "packages/core/src/tools/task-usage.ts": "ba05d054e1d60d67f6ab75cc6d9169f453c87e0e89c17a2c1be5fc429e8f9f47",
     "packages/core/src/tools/text-model.ts": "f033af4868fb07eaf5ed56e8363ae7607987180bb2a6df261bee8a1198726ebe",
     "packages/core/src/tools/upload-file.ts": "bbfb0c0c47cc0a319af66ba9c06dfa6510fc45726c346710860d484e65097542",
-    "packages/core/src/version.ts": "ce6f35cbfe52521d5d3077cee41dba6c49fb39a5c6eed0df793b7d5975e95cf0"
+    "packages/core/src/version.ts": "fde0f302ea27eb1e8b558ad863c6d89068fac584d49c68d5e52dd232fee63795"
   },
   "artifacts": {
     "core/src/accepted-new.js": "49dac42c1ebaf56781b44153407c7ab6a377b3b4e448665ddb41a459ea8adb7c",
@@ -121,6 +121,6 @@
     "core/src/tools/task-format.js": "14ba17f0b78605dff9dfb91fbdb3c93a089788c0d03779198d6129193884d019",
     "core/src/tools/task-usage.js": "3aae5d7807efc2c762bf604cf9ecfecf8f9008185bcef584e6d4243404418dc5",
     "core/src/tools/text-model.js": "71ac1c07f7e7ce28e79b54be3bdddae5be171cdf8c923906731748b2ce51a4eb",
-    "core/src/version.js": "57e435f5299f5cf2f475ac225d60949e89b2e6c05a0bb355bfdcb92725c39ef9"
+    "core/src/version.js": "7f1fc6a360c6a6f2bd21d1f13da3b98bc15d25dd616667170c285c39b120cd0e"
   }
 }
