@@ -1,6 +1,6 @@
 EvoLink platform operations
 Copyright 2024 EvoLink AI
 
-Derived from Evolink-AI/evolink-mcp, baseline 313e03f20f05b1eb44f13bc8f47e57f5793e9aaf.
+Derived from Evolink-AI/evolink-mcp, baseline 9bac8c8183d25d02914b3b72025ba434e541e610.
 Modified for shared CLI REST and MCP operation execution.
 Licensed under Apache-2.0; see LICENSE.

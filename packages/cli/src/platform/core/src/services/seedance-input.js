@@ -27,20 +27,6 @@ const SEARCH_MODELS = new Set(['seedance-2.5-text-to-video', 'seedance-2.5-flash
 export function isSeedance26Flash(id) {
     return /^seedance-2\.6-flash-(?:(?:text|image|reference)-to-video|video-edit|video-extend)$/.test(id);
 }
-/** URI syntax in OpenAPI alone does not exclude stored asset IDs. */
-export function flashAssetIssue(id, input) {
-    if (!isSeedance26Flash(id))
-        return;
-    for (const name of ['image_urls', 'video_urls', 'audio_urls']) {
-        const list = input[name];
-        if (!Array.isArray(list))
-            continue;
-        const index = list.findIndex(url => typeof url === 'string' && /^asset:\/\//i.test(url.trim()));
-        if (index >= 0)
-            return { param: name + '[' + index + ']',
-                problem: 'Seedance 2.6 Flash requires a public HTTP(S) URL. Replace the asset:// reference before submitting.' };
-    }
-}
 /** Match the resolved catalog identity, never a borrowed documentation alias. */
 export function isSeedanceGeneration(entry) {
     return entry.id !== undefined && GENERATION_MODELS.has(entry.id)

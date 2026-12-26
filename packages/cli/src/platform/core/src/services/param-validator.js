@@ -1,6 +1,5 @@
 // Copyright 2024 EvoLink AI. SPDX-License-Identifier: Apache-2.0
 // Generated from Evolink-AI/evolink-mcp; adapted for direct REST operations. See platform/LICENSE and platform/NOTICE.
-import { flashAssetIssue } from './seedance-input.js';
 /** Parameters an assistant may not set through MCP, with the reason shown to it. */
 const BLOCKED_PARAMS = {
     callback_url: 'callbacks are not available through MCP; use get_task to wait for the result',
@@ -170,9 +169,6 @@ export function validateInput(spec, input) {
         rest[key] = value;
     }
     checkObject('', spec.params, rest, result);
-    const asset = flashAssetIssue(spec.model, rest);
-    if (asset)
-        result.errors.push(asset);
     for (const group of spec.constraints?.mutuallyExclusive ?? []) {
         const present = group.filter(name => Array.isArray(rest[name]) ? rest[name].length > 0 : rest[name] !== undefined && rest[name] !== null && rest[name] !== '');
         if (present.length > 1)

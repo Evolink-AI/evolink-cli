@@ -588,6 +588,27 @@ export function shownQuoteParameters(rule, params) {
         return params;
     return Object.fromEntries(Object.entries(params).filter(([name]) => name !== 'duration_seconds'));
 }
+const FLASH_UNKNOWN_LENGTHS = 'We may use 30 seconds for all input clips combined and, for edits, 30 seconds for an unknown first clip.';
+/** Each sentence holds for every input of its route, so none of them depends on the values given. */
+function seedance26FlashNotes(id, hasVideos) {
+    const notes = [];
+    if (id.endsWith('video-edit')) {
+        notes.push('State the edit in the prompt, for example "Edit the video: remove the background music of @video1". Otherwise the model may treat the video as a reference and create a new clip, which is still billed.');
+    }
+    if (id.endsWith('video-extend')) {
+        notes.push('State the extension in the prompt, for example "Extend @video1 backward: the character walks out of the frame". Otherwise the model may treat the video as a reference and create a new clip, which is still billed. The result contains only the new footage, not the original video.');
+    }
+    if (/-(?:text|reference)-to-video$/.test(id)) {
+        notes.push('If aspect_ratio is not set, the model chooses the frame. Set it if you need a fixed ratio such as 16:9.');
+    }
+    if (hasVideos) {
+        notes.push('Missing or unverifiable video lengths may prevent a quote. ' + FLASH_UNKNOWN_LENGTHS + ' If lengths differ, the hold or final charge may exceed the estimate or your budget.');
+    }
+    if (id.endsWith('video-edit')) {
+        notes.push('For edit estimates, round the first input duration and the combined input duration up separately to whole seconds, each within 4–30 seconds. Add the first value to the larger of the two.');
+    }
+    return notes;
+}
 /** countPromptTokens replaces the approximate prompt token count, for comparing with the gateway's exact count. */
 export function calculateRulesEstimate(body, entry, input, options = {}) {
     // A public ID's rules are its catalog model's: read by that model_id, or its row in a cached list.
@@ -781,7 +802,10 @@ export function calculateRulesEstimate(body, entry, input, options = {}) {
             possibleHoldUC = String(possible);
     }
     const multiLimit = multipleVideoLimit(id, effectiveInput);
-    if (seedance) {
+    if (isSeedance26Flash(id)) {
+        estimate.notes.push(...seedance26FlashNotes(id, Array.isArray(effectiveInput.video_urls) && effectiveInput.video_urls.length > 0));
+    }
+    else if (seedance) {
         const measured = Array.isArray(pricingParameters?.input_seconds);
         estimate.notes.push(measured
             ? 'Seedance uses exact durations in video_urls order.'
@@ -793,10 +817,9 @@ export function calculateRulesEstimate(body, entry, input, options = {}) {
             : 'Multiple videos: a single media_seconds value cannot price this input. Reserving the maximum of ' + multiLimit + ' billable input seconds. For a closer estimate omit media_seconds and pass pricing_parameters.input_seconds as a list of durations, one per clip.');
     if (smartSeedance)
         estimate.notes.push('Seedance automatic duration reserves 30 output seconds for approval and budget checks, even if you provide a shorter duration_seconds estimate. Video input is billed separately. Billing uses the actual output length when the service reports it.');
-    if (seedanceEditHold)
-        estimate.notes.push(isSeedance26Flash(id)
-            ? 'Seedance 2.6 Flash editing bills twice the source duration rounded up to whole seconds, with a 4–30 second range before doubling. Output length does not affect the charge.'
-            : 'Seedance editing estimates output based on the first video and bills input separately. An unknown first duration counts as 30 seconds.');
+    if (seedanceEditHold && !isSeedance26Flash(id)) {
+        estimate.notes.push('Seedance editing estimates output based on the first video and bills input separately. An unknown first duration counts as 30 seconds.');
+    }
     if (draft)
         estimate.notes.push('The source draft duration has not been verified. Approval and budget checks reserve the 45-second upper bound. The service bills the actual draft length.');
     if (portrait)
@@ -872,7 +895,7 @@ export function videoHoldNotice(items, cap, originalBudget) {
     const flash = items.some(item => item.possibleHoldUC && isSeedance26Flash(item.rule?.model_id));
     return 'The final charge may exceed ' + limit + '. If the video duration cannot be verified, about ' +
         amount + ' may be held' + scope + '.' +
-        (flash ? ' Seedance 2.6 Flash may bill 30 seconds of source video if its duration remains unknown. Edits count that duration twice.' : '');
+        (flash ? ' ' + FLASH_UNKNOWN_LENGTHS : '');
 }
 /** While the platform limits pricing requests, an estimate may use rules read this recently; generation never does. */
 export const RECENT_RULES_MAX_AGE_MS = 10 * 60_000;

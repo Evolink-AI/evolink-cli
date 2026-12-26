@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { requestAccountQuote } from './api-client.js';
 import { getPricingRules, PricingMoney } from './pricing-rules-client.js';
-import { flashAssetIssue, isSeedance26Flash, isSeedanceEdit } from './seedance-input.js';
+import { isSeedance26Flash, isSeedanceEdit } from './seedance-input.js';
 import { searchUsage } from './search-usage.js';
 import { effectiveMjV7EditPrompt } from './mj-prompt.js';
 import { CONSERVATIVE_QUOTE_PARAMETERS, derivedQuoteParameter, derivedUsage, isRuleDefaultWord } from './pricing-derived.js';
@@ -115,9 +115,6 @@ const multiVideoLimits = new Map([
 ]);
 // Use the canonical route, not a documentation alias. Standard 2.5/2.6 accept up to ten clips.
 export function seedanceVideoPolicy(model) {
-    if (model === 'seedance-2.6-flash-video-edit' || model === 'seedance-2.6-flash-video-extend') {
-        return { limit: 30, maxItems: 1, edit: model.endsWith('video-edit') };
-    }
     if (/^seedance-2\.0-(?:(?:fast|mini)-)?reference-to-video$/.test(model)) {
         return { limit: 15, maxItems: 3, edit: false };
     }
@@ -138,8 +135,7 @@ export function multipleVideoLimit(model, input) {
 function seedanceClipSeconds(policy, videos, declared, pricing, media) {
     const { limit, maxItems, edit } = policy;
     if (videos.length > maxItems)
-        fail('invalid_quote_parameter', maxItems === 1 ? 'Provide exactly one video for this model.'
-            : 'Provide at most ' + maxItems + ' clips for this model.', 'video_urls');
+        fail('invalid_quote_parameter', 'Provide at most ' + maxItems + ' clips for this model.', 'video_urls');
     if (!declared.has('input_seconds') || (edit && (!declared.has('first_input_video_seconds') || !declared.has('duration_seconds')))) {
         fail('pricing_rules_unavailable', 'Refresh the pricing rules for the input videos.', 'input_seconds');
     }
@@ -244,7 +240,7 @@ export function seedanceEditRoute(model) {
     return /^seedance-2\.[56]-(?:flash-)?video-edit$/.test(model);
 }
 export function automaticSeedance(model, duration) {
-    return String(duration) === '-1' && !isSeedance26Flash(model)
+    return String(duration) === '-1'
         && /^seedance-2\.[56]-(?:flash-)?(?:(?:text|image|reference)-to-video|video-extend)$/.test(model);
 }
 /** Map only declared billing parameters. Prompts and asset URLs stay in generation input. */
@@ -264,13 +260,10 @@ export function prepareQuoteParameters(rule, entry, input, pricingParameters = {
     const documented = (key) => entry.spec?.params[key] ?? nestedSpec[key];
     const given = (key) => input[key] !== undefined ? input[key] : nestedSpec[key] ? nestedInput[key] : undefined;
     const model = entry.id ?? '';
-    const asset = flashAssetIssue(model, input);
-    if (asset)
-        fail('invalid_quote_parameter', asset.problem, asset.param);
-    if (isSeedance26Flash(model) && !seedanceEditRoute(model) && String(input.duration) === '-1') {
-        fail('invalid_quote_parameter', 'Use a whole duration from 4 to 30 seconds for this Flash model.', 'duration');
-    }
-    if (/^seedance-2\.6-(?:(?:text|image|reference)-to-video|video-edit|video-extend)$/.test(model)
+    // Without input videos media_seconds is an audio length, which this model never bills.
+    if (isSeedance26Flash(model) && !(Array.isArray(input.video_urls) && input.video_urls.length))
+        mediaSeconds = undefined;
+    if (/^seedance-2\.6-(?:flash-)?(?:(?:text|image|reference)-to-video|video-edit|video-extend)$/.test(model)
         && input.content_filter === false && !declared.has('content_filter')) {
         fail('pricing_rules_unavailable', 'Refresh pricing to include the content filter setting.', 'content_filter');
     }
