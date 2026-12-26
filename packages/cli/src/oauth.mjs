@@ -1,12 +1,12 @@
 import { randomBytes, createHash } from 'node:crypto';
-import { CliError, requireThat } from './errors.mjs';
+import { CliError, requireThat, tryAgain } from './errors.mjs';
 import { ISSUER, SERVER } from './network.mjs';
 
 // Passport discovery is independent of MCP health and protected-resource metadata.
 export async function metadata(server, fetchFn) {
   const issuer = server.href === SERVER ? ISSUER : server.origin;
   const response = await fetchFn(`${issuer}/.well-known/oauth-authorization-server`);
-  requireThat(response.ok, 'login_unavailable', 'Passport login discovery is unavailable. Retry login.');
+  if (!response.ok) throw tryAgain('login_unavailable', 'Passport login discovery is unavailable.', 'Retry login.');
   const data = await response.json();
   requireThat(data.issuer === issuer && data.code_challenge_methods_supported?.includes('S256'),
     'invalid_auth_metadata', 'Passport did not provide the expected issuer and PKCE method.');
@@ -31,7 +31,7 @@ async function client(provider, data, fetchFn, newLogin = false) {
     await provider.saveClientInformation(value);
   }
   if (!value) {
-    requireThat(data.registration_endpoint, 'registration_unavailable', 'Passport does not support CLI client registration. Update the login service or retry later.');
+    if (!data.registration_endpoint) throw tryAgain('registration_unavailable', 'Passport does not support CLI client registration.', 'Update the login service or retry later.');
     const response = await fetchFn(data.registration_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(provider.clientMetadata) });
     requireThat(response.ok, 'registration_failed', 'Passport could not register this CLI login.');
@@ -51,8 +51,8 @@ async function token(provider, data, clientInfo, parameters, fetchFn) {
   if (!response.ok) {
     let code;
     try { code = (await response.json()).error; } catch { /* Never echo credential-bearing response bodies. */ }
-    throw new CliError(code === 'invalid_grant' ? 'login_expired' : code === 'invalid_client' ? 'invalid_client' : 'login_unavailable',
-      code === 'invalid_grant' ? 'This login expired. Run evolink auth login.' : 'Passport could not complete this login. Retry auth login.');
+    if (code === 'invalid_grant') throw tryAgain('login_expired', 'This login expired.', 'Run evolink auth login.');
+    throw tryAgain(code === 'invalid_client' ? 'invalid_client' : 'login_unavailable', 'Passport could not complete this login.', 'Retry auth login.');
   }
   const value = await response.json();
   requireThat(typeof value.access_token === 'string' && value.access_token.length > 0 && value.token_type?.toLowerCase() === 'bearer'

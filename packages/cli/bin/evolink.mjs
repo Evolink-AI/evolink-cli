@@ -7,10 +7,11 @@ if (Number(process.versions.node.split('.')[0]) < 22) {
 } else {
   const { main } = await import('../src/cli.mjs');
   await main();
-  // A registry request given up at its deadline can keep a socket open for minutes (for example through a
-  // proxy that never answers). The command is complete: write out its output, then exit instead of waiting.
+  // A registry request or an entry report given up at its deadline can keep a socket open for minutes (for example
+  // through a proxy that never answers). The command is complete: write out its output, then exit instead of waiting.
   const { abandonedUpdateChecks } = await import('../src/update.mjs');
-  if (abandonedUpdateChecks()) {
+  const { abandonedReports } = await import('../src/entry-source.mjs');
+  if (abandonedUpdateChecks() || abandonedReports()) {
     for (const stream of [process.stdout, process.stderr]) await new Promise(resolve => stream.write('', resolve));
     process.exit();
   }

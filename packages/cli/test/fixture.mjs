@@ -35,7 +35,7 @@ export const mediaSamples = {
 
 export async function fixture() {
   const state = { calls: [], clients: [], codes: new Map(), refreshes: new Map(), paid: new Map(), tasks: new Map(), uploads: new Map(),
-    multiplier: 1, loseSubmission: false, loseUploadReply: false, chunkedDownload: false, revokeFails: false, immediate: true, bytes: png, contentType: 'image/png', downloads: [], uploadHeaders: [], refreshCount: 0, beforeSubmit: undefined };
+    multiplier: 1, loseSubmission: false, loseUploadReply: false, chunkedDownload: false, revokeFails: false, immediate: true, bytes: png, contentType: 'image/png', downloads: [], uploadHeaders: [], refreshCount: 0, beforeSubmit: undefined, entries: [], entryReply: undefined };
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, state.origin);
@@ -62,6 +62,11 @@ export async function fixture() {
       }
       const chunks = []; for await (const chunk of req) chunks.push(chunk);
       const body = Buffer.concat(chunks);
+      if (url.pathname === '/cli/entry') {
+        state.entries.push({ method: req.method, authorization: req.headers.authorization, type: req.headers['content-type'], agent: req.headers['user-agent'], body: body.toString() });
+        if (state.entryReply) { state.entryReply(res); return; }
+        res.writeHead(204); res.end(); return;
+      }
       if (await restFixture(state, req, res, url, body, send)) return;
       if (url.pathname === '/oauth/register') {
         const data = JSON.parse(body);
