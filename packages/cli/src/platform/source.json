@@ -1,10 +1,11 @@
 {
   "schema_version": 1,
   "repository": "Evolink-AI/evolink-mcp",
-  "baseline": "b5692ccac3dbeb0816076ced15156d802bc857bb",
+  "baseline": "9bac8c8183d25d02914b3b72025ba434e541e610",
   "dirty": false,
-  "source_sha256": "6596d31c62496071e6e8d140e6fe8f94cfa8ed73654aff24a9686c843a089231",
+  "source_sha256": "2d3f5854f5d0e0162b52f3645b188b191d04f1b64a8de514a576e0a7348770de",
   "files": {
+    "packages/core/src/accepted-new.ts": "6e136ff28561fe1188bec8da34e6fe83b7f048074858b67071c0b97164d90d22",
     "packages/core/src/branding.ts": "534b944a1370f210a3858c1a85b1a23071aca8e26b7a3e70e4d859ba5b152ff7",
     "packages/core/src/config.ts": "b17e07d5b15fe627352cd3ce6fa5b918a59519818233ab81d1807e001b86058d",
     "packages/core/src/data/model-constraints.ts": "584331f3314210a2853e2770fa68dc0f8640875033ead4cb5ea5a703a141a344",
@@ -14,8 +15,8 @@
     "packages/core/src/local-update.ts": "22fd62a5891ec806fa9d77126c04c06015499747ecf8525dc5f4d3b52bf46e1b",
     "packages/core/src/platform-client.ts": "d272d1fbd7939acd69482207f1a75550e4ff8f584deee8f6d0c8ace86e453b6d",
     "packages/core/src/platform-operations.ts": "cc961cdd754dd5bee335d01400329e3f3f6748fc53641f8bb5c2ab59f86c793a",
-    "packages/core/src/request-context.ts": "af69db5acb18e57804f8da4a6110f8fc824be79c6bd47f0df289adfb38f1f7b6",
-    "packages/core/src/server.ts": "05b9980c9727f999185cf25e4a72240b9d88b8eddcb0d282ea95f4ec71b1272c",
+    "packages/core/src/request-context.ts": "677f972ddc40895113951c756411821b058cd035dc10646c0872ac884ba6b2d9",
+    "packages/core/src/server.ts": "cddab3599d93f2c02f0d81963bb030c7301375e623a2d173fc38d64d2bcbed35",
     "packages/core/src/services/api-client.ts": "98d49b17019b3c9b333890c0a1dc0daab9ffdf774f6e9758f858d61c4add42a8",
     "packages/core/src/services/batch-budget.ts": "288210a12ff3502a4536cc29ace0407af1928e563a7abb32b5c3e78cd69f8f8d",
     "packages/core/src/services/batch-generation.ts": "cda7cf43ca0d5c9b43fe1093980bff1f2d0f871850daeea579993ea78db9b109",
@@ -68,6 +69,7 @@
     "packages/core/src/version.ts": "ce6f35cbfe52521d5d3077cee41dba6c49fb39a5c6eed0df793b7d5975e95cf0"
   },
   "artifacts": {
+    "core/src/accepted-new.js": "49dac42c1ebaf56781b44153407c7ab6a377b3b4e448665ddb41a459ea8adb7c",
     "core/src/config.js": "e5f001e6bb30fa3ca49ca1383b3deb83ea495d20079adefad6d0451f5bbee0e3",
     "core/src/data/model-constraints.js": "09bd666a651b2036911dab8e9914d385171d86291bf3b1b8a1d332326fd89222",
     "core/src/data/model-params.generated.js": "58ec2993f418dc0c47417e1d31a2efae577982aed248f1dccc00c41c7d81b1db",
