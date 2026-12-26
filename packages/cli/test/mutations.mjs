@@ -73,6 +73,30 @@ const mutants = [
   ['approval-resume-allows-price-rise', 'src/platform/core/src/services/pricing-rules-estimate.js', 'if (priceRose(approval, fresh.approval))', 'if (false)'],
   ['batch-402-ignored', 'src/platform/core/src/services/batch-budget.js', '[401, 402].includes(error.status)', '[401].includes(error.status)'],
   ['batch-unknown-missing', 'src/platform/core/src/services/batch-generation.js', "record.items[item.index] = 'unknown';", 'record.items[item.index] = null;'],
+  // tasks resume: a result or refusal that is not wholly accepted says to check the original tasks first, everywhere it is read.
+  ['repeat-partial', 'src/media.mjs', "if (result.submission_state !== 'partial') return result;", 'return result;'],
+  ['repeat-every-result', 'src/media.mjs', "if (result.submission_state !== 'partial') return result;", ''],
+  ['repeat-partial-text', 'src/media.mjs', 'return { ...data, text };', 'return { ...data, text: result.text };'],
+  ['repeat-partial-data', 'src/media.mjs', 'return { ...data, text };', 'return { ...result, text };'],
+  ['repeat-internal-error', 'src/media.mjs', "if (!(error instanceof CliError) || await this.allAccepted(id)) throw error;", "if (await this.allAccepted(id)) throw error;"],
+  ['repeat-accepted-read', 'src/media.mjs', "if (!(error instanceof CliError) || await this.allAccepted(id)) throw error;", "if (!(error instanceof CliError)) throw error;"],
+  ['repeat-accepted-single', 'src/media.mjs', "if (!isBatch(quote)) return !!quote.task_id;", "if (!isBatch(quote)) return false;"],
+  ['repeat-accepted-single-any', 'src/media.mjs', "if (!isBatch(quote)) return !!quote.task_id;", "if (!isBatch(quote)) return true;"],
+  ['repeat-accepted-part', 'src/media.mjs', "return quote.task_ids.length === quote.args.inputs.length;", "return true;"],
+  ['repeat-accepted-older', 'src/media.mjs', "if (!quote.parent_quote && !quote.replacement) return quote.task_ids.length === quote.args.inputs.length;", ""],
+  ['repeat-accepted-original', 'src/media.mjs', "if (!quote.parent_quote && !quote.replacement) return", "if (!quote.parent_quote) return"],
+  ['repeat-accepted-last', 'src/media.mjs', "if (!quote.parent_quote && !quote.replacement) return", "if (!quote.replacement) return"],
+  ['repeat-accepted-replacements', 'src/media.mjs', "for (const seen = new Set(); quote.replacement && !seen.has(quote.id); ) {", "for (const seen = new Set(); false; ) {"],
+  ['repeat-accepted-one-replacement', 'src/media.mjs', "for (const seen = new Set(); quote.replacement && !seen.has(quote.id); ) {", "for (const seen = new Set(); quote.replacement && !seen.size; ) {"],
+  ['repeat-accepted-loop', 'src/media.mjs', "for (const seen = new Set(); quote.replacement && !seen.has(quote.id); ) {", "for (const seen = new Set(); quote.replacement; ) {"],
+  ['repeat-accepted-summary', 'src/media.mjs', "items: row.items }))).all_accepted;", "items: row.items }))) !== undefined;"],
+  ['repeat-accepted-generations', 'src/media.mjs', "      rows.unshift(row);\n", ""],
+  ['repeat-accepted-unproven', 'src/media.mjs', "return false; // Receipts that are missing", "return true; // Receipts that are missing"],
+  ['repeat-error-message', 'src/media.mjs', 'throw new CliError(error.code, text, data, error.exitCode);', 'throw new CliError(error.code, error.message, data, error.exitCode);'],
+  ['repeat-error-data', 'src/media.mjs', 'throw new CliError(error.code, text, data, error.exitCode);', 'throw new CliError(error.code, text, error.details, error.exitCode);'],
+  ['repeat-error-exit-code', 'src/media.mjs', 'throw new CliError(error.code, text, data, error.exitCode);', 'throw new CliError(error.code, text, data);'],
+  ['repeat-error-text', 'src/media.mjs', 'if (data.text) data.text = repeatNotice(data.text, {}, list).text;', ''],
+  ['repeat-list-command', 'src/media.mjs', "const list = 'evolink tasks list';", "const list = 'list_tasks';"],
   ['batch-family-window', 'src/media.mjs', "!(this.now() < started + RECOVERY_WINDOW_MS)", "false"],
   ['batch-family-expires', 'src/media.mjs', "!(this.now() < quote.expires_at)", "false"],
   ['batch-family-blocked', 'src/media.mjs', "row.retired || row.items.includes('blocked') || quote.budget", "row.retired || quote.budget"],
@@ -423,6 +447,8 @@ const PATTERNS = {
     [['workflow-target-forwarded', 'workflow-empty-target', 'workflow-target-size', 'workflow-analyze-needs-run'], '^video analyze: the read is passed on'],
     [['workflow-account-category', 'workflow-finer-code', 'workflow-cut-off-read-kept', 'workflow-unmarked-result'], '^a failed read exits non-zero'],
     [['workflow-renew-once', 'workflow-unknown-tool', 'workflow-refused-values', 'workflow-rate-limit-code', 'workflow-read-may-run'], '^a service without workflows'],
+    [['repeat-partial', 'repeat-every-result', 'repeat-partial-text', 'repeat-partial-data', 'repeat-internal-error', 'repeat-error-message', 'repeat-error-data', 'repeat-error-exit-code', 'repeat-error-text', 'repeat-list-command'], '^tasks resume says to check'],
+    [['repeat-accepted-read', 'repeat-accepted-single', 'repeat-accepted-single-any', 'repeat-accepted-part', 'repeat-accepted-older', 'repeat-accepted-original', 'repeat-accepted-last', 'repeat-accepted-replacements', 'repeat-accepted-one-replacement', 'repeat-accepted-loop', 'repeat-accepted-summary', 'repeat-accepted-generations', 'repeat-accepted-unproven'], '^tasks resume keeps'],
   ].flatMap(([names, pattern]) => names.map(name => [name, pattern]))),
 };
 
@@ -461,6 +487,7 @@ for (const [name, file, before, after] of selected) {
       : name.startsWith('seedance-') ? ['seedance-pricing.test.mjs']
       : name.startsWith('quote-ttl-') ? ['quote-expiry.test.mjs']
       : name.startsWith('approval-') ? ['quote-expiry.test.mjs', 'direct-batch.test.mjs']
+      : name.startsWith('repeat-') ? ['direct-batch.test.mjs']
       : ['direct-', 'batch-', 'expired-', 'recovery-'].some(prefix => name.startsWith(prefix)) ? ['direct-batch.test.mjs']
       : ['rest-capability', 'rest-strict-input', 'rest-origin', 'file-credential-isolation', 'shared-estimate-fresh', 'shared-submit-fresh', 'quote-api-origin', 'oauth-metadata-origin', 'oauth-token-scope', 'oauth-new-grant-refresh', 'utm-cli-campaign'].includes(name) ? ['api.test.mjs']
       : name.startsWith('delivery-') || ['page-forwarding', 'capability-before-call'].includes(name) ? ['capabilities.test.mjs']

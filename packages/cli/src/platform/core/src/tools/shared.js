@@ -28,6 +28,16 @@ export function ok(text, structured, resources = []) {
 export function failure(text, structured) {
     return { content: [{ type: 'text', text: publicToolText(text) }], structuredContent: { ok: false, ...(structured.charged === 'no' ? { submission_state: 'not_submitted' } : {}), ...publicErrorDetails(structured) }, isError: true };
 }
+/** A refusal speaks for this attempt only: an earlier one with the same ID may have been charged. */
+export function repeatNotice(text, data, list = 'list_tasks') {
+    const notice = `If this is a retry or you are unsure, check ${list} in the same account first. If you cannot verify the outcome, ask the user before generating again. Any statement that nothing was charged applies only to this attempt.`;
+    const checkFirst = (step) => typeof step === 'string' ? `${notice} ${step}` : notice;
+    const error = data.error;
+    return { text: `${notice}\n${text}`, data: { ...data, charged: 'unknown',
+            submission_state: data.submission_state === 'partial' ? 'partial' : 'outcome_unknown',
+            next_step: checkFirst(data.next_step ?? error?.next_step),
+            ...(error?.next_step ? { error: { ...error, next_step: checkFirst(error.next_step) } } : {}) } };
+}
 export function money(credits) {
     if (typeof credits !== 'number' || !Number.isFinite(credits))
         return undefined;

@@ -7,7 +7,7 @@ import { batchSummary, publicRefusal, summaryText, limitAction, activePause, req
 import { inheritBatch, replacementBudget, sameBudget, retire, temporaryBalanceFailure } from './platform/core/src/services/batch-budget.js';
 import { DASHBOARD_URL, TOP_UP_URL } from './platform/core/src/services/http-policy.js';
 import { withUtm } from './platform/core/src/services/utm.js';
-import { dashboardCheck, money } from './platform/core/src/tools/shared.js';
+import { dashboardCheck, money, repeatNotice } from './platform/core/src/tools/shared.js';
 import { NEXT_READ_MIN_MS, pollIntervalMs } from './platform/core/src/tools/task-format.js';
 
 /** Longest single get_task round inside a local wait; each round shares the wait's one deadline. */
@@ -350,7 +350,7 @@ export class Media {
   // chain under the lock: a parent refresh may have revoked a child meanwhile.
   async batchFamily(id) {
     let row = await this.state.read('quotes', id);
-    const seen = new Set();
+    const rows = [row], seen = new Set();
     while (row?.parent_quote) {
       const parent = await this.state.read('quotes', row.parent_quote);
       requireThat(!seen.has(row.id) && parent?.replacement?.quote_id === row.id &&
@@ -358,8 +358,9 @@ export class Media {
         'batch_check_required', 'The original batch cannot verify this replacement. Resume the original batch and check the current offer.', dashboardCheck());
       seen.add(row.id);
       row = parent;
+      rows.unshift(row);
     }
-    return { lock: this.intentOf(row ?? { id }), started: row?.approved_at };
+    return { lock: this.intentOf(row ?? { id }), started: row?.approved_at, rows };
   }
   // Rebuild the display from verified journal rows under the original intent lock.
   // Never count copied exposure a second time or infer a missing receipt from a task count.
@@ -933,7 +934,40 @@ export class Media {
       ...(refusedBefore && quote.state === 'partial' ? { items: quote.items, next_step: 'This call submitted nothing. Accepted inputs keep their tasks (task_ids). Resolve the error; then resume the original batch to check its current offer. Do not start a separate batch.' } : {}),
     }, failure.exitCode);
   }
+  /** Resuming repeats a submission: unless everything was accepted, say to check the original tasks first. */
   async resume(id) {
+    const list = 'evolink tasks list';
+    try {
+      const result = await this.resumeQuote(id);
+      if (result.submission_state !== 'partial') return result;
+      const { text, data } = repeatNotice(result.text ?? '', result, list);
+      return { ...data, text };
+    } catch (error) {
+      // Every input already has its task, so this only read them: the error is about reading, not about a submission.
+      if (!(error instanceof CliError) || await this.allAccepted(id)) throw error;
+      const { text, data } = repeatNotice(error.message, error.details ?? {}, list);
+      if (data.text) data.text = repeatNotice(data.text, {}, list).text;
+      throw new CliError(error.code, text, data, error.exitCode);
+    }
+  }
+  /** Whether the saved receipts hold a task for every input. Read without the login, which may be what failed. */
+  async allAccepted(id) {
+    try {
+      let quote = await this.state.read('quotes', id);
+      if (!isBatch(quote)) return !!quote.task_id;
+      if (!quote.parent_quote && !quote.replacement) return quote.task_ids.length === quote.args.inputs.length;
+      // A replacement finishes what its original left open, so the receipts of every generation count together.
+      for (const seen = new Set(); quote.replacement && !seen.has(quote.id); ) {
+        seen.add(quote.id);
+        quote = await this.state.read('quotes', quote.replacement.quote_id);
+      }
+      const { rows } = await this.batchFamily(quote.id);
+      return batchSummary(rows.map(row => ({ id: row.client_request_id, record: row.batch_record, items: row.items }))).all_accepted;
+    } catch {
+      return false; // Receipts that are missing or do not fit together prove nothing.
+    }
+  }
+  async resumeQuote(id) {
     const quote = await this.load(id, true);
     // A submitted journal is immutable. A missing ancestor must not prevent
     // a read-only query of this account's already accepted task IDs.

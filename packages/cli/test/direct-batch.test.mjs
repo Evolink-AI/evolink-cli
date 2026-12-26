@@ -15,6 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Api } from '../src/api.mjs';
 import { Credentials } from '../src/auth.mjs';
+import { CliError } from '../src/errors.mjs';
 import { Media, RECOVERY_WINDOW_MS } from '../src/media.mjs';
 import { State } from '../src/state.mjs';
 import { amountsForUC, calculateRulesEstimate, APPROVAL_TTL_MS } from '../src/platform/core/src/services/pricing-rules-estimate.js';
@@ -25,6 +26,8 @@ import { MAX_BATCH_ITEMS } from '../src/platform/core/src/services/batch-generat
 
 const snapshot = JSON.parse(readFileSync(new URL('./fixtures/pricing-rules-usage-20261023.json', import.meta.url)));
 const SEED = 20261107;
+/** What `tasks resume` says first unless everything was accepted. */
+const CHECK_FIRST = 'If this is a retry or you are unsure, check evolink tasks list in the same account first. If you cannot verify the outcome, ask the user before generating again. Any statement that nothing was charged applies only to this attempt.';
 const SEEDREAM = 'doubao-seedream-4.5';
 /** One model per estimate status in the 10-23 rules, and its minimal valid input. */
 const MODELS = {
@@ -127,7 +130,7 @@ async function gateway(t) {
     const chunks = []; for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks).toString();
     const send = (status, value, headers = {}) => { res.writeHead(status, { 'Content-Type': 'application/json', ...headers }); res.end(JSON.stringify(value)); };
-    if (f.refusal && url.pathname.endsWith('/generations')) {
+    if ((f.refusal === true || f.refusal && body.includes(f.refusal)) && url.pathname.endsWith('/generations')) {
       f.posts.push({ tag: 'retained' });
       return send(403, { error: { code: 'key_model_not_allowed', message: 'Rejected' } });
     }
@@ -149,6 +152,9 @@ async function gateway(t) {
       return send(f.creditFault, { error: { code: 'service_unavailable' } }, { 'Retry-After': '0' });
     if (url.pathname === '/v1/credits' && f.offline) return send(503, { error: { code: 'service_unavailable' } });
     if (url.pathname === '/v1/credits') return send(200, { success: true, data: { user: { remaining_credits: f.balance ?? 1_000_000 }, token: { unlimited_credits: true, ...(req.headers['x-evo-batch-identity'] === 'v1' ? { billing_key_ref: f.ref } : {}) } } });
+    if (f.readFault === 'disconnect' && url.pathname.startsWith('/v1/tasks/')) return req.socket.destroy();
+    if (f.readFault && url.pathname.startsWith('/v1/tasks/'))
+      return send(f.readFault, { error: { code: 'read_fault', message: 'The task could not be read.' } }, { 'Retry-After': '0' });
     if (url.pathname === '/v1/tasks/batch') return send(200, { data: JSON.parse(body).task_ids.flatMap(id => f.tasks.has(id) ? [f.tasks.get(id)] : []) });
     if (url.pathname.startsWith('/v1/tasks/')) {
       const id = decodeURIComponent(url.pathname.slice('/v1/tasks/'.length));
@@ -319,8 +325,8 @@ test('tasks resume follows the same rule: at a higher price or past the expiry n
   f.delta = 1000; f.reset();
   await assert.rejects(at(f, saved.created_at + 3 * 3_600_000, () => f.media.resume(quote.quote_id)), error => {
     assert.equal(error.code, 'price_changed'); assert.equal(error.details.charged, 'unknown'); assert.equal(error.details.submission_state, 'outcome_unknown');
-    assert.equal(error.details.next_step, 'evolink tasks list --since 2d'); assert.equal(error.details.submission_allowed, false); assert.ok(error.details.dashboard_url);
-    assert.equal(error.message, 'The price rose since the quote was approved, so the replay was not sent, and the original submission remains unverified. Check evolink tasks list --since 2d first to see whether it went through; only if it did not, estimate it again and, after the user approves, submit it as a new generation.');
+    assert.equal(error.details.next_step, `${CHECK_FIRST} evolink tasks list --since 2d`); assert.equal(error.details.submission_allowed, false); assert.ok(error.details.dashboard_url);
+    assert.equal(error.message, CHECK_FIRST + '\nThe price rose since the quote was approved, so the replay was not sent, and the original submission remains unverified. Check evolink tasks list --since 2d first to see whether it went through; only if it did not, estimate it again and, after the user approves, submit it as a new generation.');
     return true;
   });
   // From the quote's expiry on, 22 hours after the submission and so inside the recovery window, whatever the price.
@@ -328,8 +334,8 @@ test('tasks resume follows the same rule: at a higher price or past the expiry n
     f.delta = delta; f.reset();
     await assert.rejects(at(f, saved.expires_at + offset, () => f.media.resume(quote.quote_id)), error => {
       assert.equal(error.code, 'quote_expired', `${offset} ${delta}`);
-      assert.equal(error.message, `This quote expired at ${expiry}, so its submission cannot be recovered with it. Check evolink tasks list --since 2d first to see whether it went through; only if it did not, estimate it again and, after the user approves, submit it as a new generation. Nothing was submitted.`);
-      assert.equal(error.details.next_step, 'evolink tasks list --since 2d'); assert.equal(error.details.submission_allowed, false); assert.ok(error.details.dashboard_url);
+      assert.equal(error.message, `${CHECK_FIRST}\nThis quote expired at ${expiry}, so its submission cannot be recovered with it. Check evolink tasks list --since 2d first to see whether it went through; only if it did not, estimate it again and, after the user approves, submit it as a new generation. Nothing was submitted.`);
+      assert.equal(error.details.next_step, `${CHECK_FIRST} evolink tasks list --since 2d`); assert.equal(error.details.submission_allowed, false); assert.ok(error.details.dashboard_url);
       return true;
     });
   }
@@ -357,7 +363,7 @@ test('finishing a batch with tasks resume follows the same rule: past the expiry
     f.delta = delta; f.reset();
     await assert.rejects(at(f, saved.expires_at + offset, () => f.media.resume(quote.quote_id)), error => {
       assert.equal(error.code, 'quote_expired', `${offset} ${delta}`);
-      assert.equal(error.message, `This quote expired at ${expiry}, so its batch cannot be finished with it. Check evolink tasks batch --ids ${kept} and evolink tasks list --since 2d first to see which inputs went through; use only the current replacement offered by the original batch. Do not start a separate batch. Nothing was submitted.`);
+      assert.equal(error.message, `${CHECK_FIRST}\nThis quote expired at ${expiry}, so its batch cannot be finished with it. Check evolink tasks batch --ids ${kept} and evolink tasks list --since 2d first to see which inputs went through; use only the current replacement offered by the original batch. Do not start a separate batch. Nothing was submitted.`);
       assert.deepEqual(error.details.task_ids, [kept]);
       assert.deepEqual(error.details.replacement.original_indices,[1]);
       assert.match(error.details.next_step,/After the user approves/);
@@ -374,6 +380,205 @@ test('finishing a batch with tasks resume follows the same rule: past the expiry
   assert.deepEqual(finished.items.map(item => item.submission_state), ['accepted']);
   assert.ok([...f.keyTasks.values()].every(n => n === 1)); assert.equal(f.tasks.size, 2);
   f.delta = 0;
+});
+
+test('tasks resume says to check the original tasks first unless everything was accepted; a first submission does not', async t => {
+  const f = await gateway(t), resume = quote => f.media.resume(quote.quote_id);
+  const noticed = (message, details, label) => {
+    assert.ok(message.startsWith(`${CHECK_FIRST}\n`), `${label}: ${message}`);
+    assert.ok(details.next_step.startsWith(CHECK_FIRST), label);
+    for (const step of [details.text, details.error?.next_step]) if (step) assert.ok(step.startsWith(CHECK_FIRST), `${label}: ${step}`);
+    assert.equal(details.charged, 'unknown', label);
+  };
+  const batchOf = (...prompts) => f.media.estimate({ model: SEEDREAM, inputs: prompts.map(prompt => ({ prompt })) });
+  const quiet = value => assert.ok(!JSON.stringify(value).includes(CHECK_FIRST));
+  // One input was accepted and one can still be finished. Finishing it is refused, now and when the batch is read again.
+  const batch = await batchOf('first', 'second [ratelimit]');
+  const first = await f.media.generate('image', batch.quote_id, { confirmed: true });
+  assert.equal(first.submission_state, 'partial'); quiet(first);
+  f.refusal = 'second';
+  for (const label of ['partial', 'partial, read again']) {
+    const part = await resume(batch);
+    noticed(part.text, part, label);
+    assert.equal(part.submission_state, 'partial'); assert.deepEqual(part.task_ids, first.task_ids);
+  }
+  f.refusal = undefined;
+  const other = await batchOf('third', 'fourth [ratelimit]');
+  assert.equal((await f.media.generate('image', other.quote_id, { confirmed: true })).submission_state, 'partial');
+  f.recovered = true;
+  const whole = await resume(other);
+  assert.equal(whole.submission_state, 'accepted'); assert.equal(whole.task_ids.length, 2); quiet(whole);
+  const reread = await resume(other);
+  assert.equal(reread.tasks.length, 2); quiet(reread);
+  f.recovered = false;
+  // Both answers were lost: nothing is sent again, and the refusal to continue carries the reminder too.
+  const lost = await batchOf('fifth [lost]', 'sixth [lost]');
+  await assert.rejects(f.media.generate('image', lost.quote_id, { confirmed: true }), error => (quiet([error.message, error.details]), true));
+  const sent = f.posts.length;
+  await assert.rejects(resume(lost), error => {
+    noticed(error.message, error.details, 'lost'); assert.equal(error.code, 'batch_check_required');
+    return true;
+  });
+  assert.equal(f.posts.length, sent); assert.equal(f.tasks.size, 5);
+
+  const single = await f.media.estimate({ model: SEEDREAM, input: { prompt: 'single [lost]' } });
+  await assert.rejects(f.media.generate('image', single.quote_id, { confirmed: true }));
+  f.refusal = true;
+  const plain = await f.media.resumeQuote(single.quote_id).catch(error => error), posts = f.posts.length;
+  await assert.rejects(resume(single), error => {
+    noticed(error.message, error.details, 'single');
+    assert.equal(error.message, `${CHECK_FIRST}\n${plain.message}`);
+    assert.deepEqual([error.code, error.exitCode, error.details.submission_state], [plain.code, plain.exitCode, 'outcome_unknown']);
+    return true;
+  });
+  assert.equal(f.posts.length, posts + 1);
+  f.refusal = undefined;
+  const recovered = await resume(single);
+  assert.ok(f.tasks.has(recovered.task_id)); quiet(recovered); assert.equal(f.tasks.size, 6);
+
+  // The replay found the original task and only reading it failed: that error names the task. An internal error stays itself too.
+  const found = await f.media.estimate({ model: SEEDREAM, input: { prompt: 'found [lost]' } });
+  await assert.rejects(f.media.generate('image', found.quote_id, { confirmed: true }));
+  const { load } = f.media, { call } = f.client, broken = new TypeError('unreadable');
+  f.media.load = async () => { throw broken; };
+  await assert.rejects(resume(found), error => error === broken && error.message === 'unreadable');
+  f.media.load = async () => { throw new CliError('login_required', 'Sign in first.', {}, 77); };
+  await assert.rejects(resume(found), error => {
+    noticed(error.message, error.details, 'login'); assert.deepEqual([error.code, error.exitCode], ['login_required', 77]);
+    return true;
+  });
+  f.media.load = load;
+  f.client.call = async function (name, ...rest) {
+    if (name === 'generate_image') throw new CliError('task_response_invalid', 'Accepted, but unread.', { submission_state: 'accepted', task_id: 'task-1', charged: 'unknown' });
+    return call.call(this, name, ...rest);
+  };
+  await assert.rejects(resume(found), error => {
+    assert.equal(error.message, 'Accepted, but unread.'); assert.equal(error.details.recovery, 'evolink tasks get task-1'); quiet(error.details);
+    return true;
+  });
+  f.client.call = call;
+
+  // The first submission has its own receipt and keeps its words, whether it was refused or not.
+  const fresh = await f.media.estimate({ model: SEEDREAM, input: { prompt: 'fresh [balance]' } });
+  await assert.rejects(f.media.generate('image', fresh.quote_id, { confirmed: true }), error => {
+    assert.equal(error.details.charged, 'no'); quiet([error.message, error.details]);
+    return true;
+  });
+});
+
+/** Reads a saved quote with `tasks resume` through every way a read can fail, with and without the reminder. Nothing may be submitted. */
+function unreadable(f) {
+  const { access } = f.client.credentials;
+  const generate = quote => f.media.generate('image', quote.quote_id, { confirmed: true });
+  const ask = (id, how = 'resume') => f.media[how](id).then(() => assert.fail('This must fail.'), error =>
+    ({ code: error.code, message: error.message, exitCode: error.exitCode, details: error.details }));
+  const kept = (error, original, label) => {
+    assert.deepEqual(error, original, label); assert.equal(error.details?.submission_state, undefined, label);
+  };
+  const reminded = (error, original, label) => {
+    assert.equal(error.message, `${CHECK_FIRST}\n${original.message}`, label);
+    assert.deepEqual([error.code, error.exitCode, error.details.charged], [original.code, original.exitCode, 'unknown'], label);
+  };
+  async function reads(id, check, label, faults = [429, 401, 403, 503, 'login']) {
+    const posts = f.posts.length;
+    for (const fault of faults) {
+      if (fault === 'login') f.client.credentials.access = async () => { throw new CliError('login_required', 'Sign in first.', {}, 77); };
+      else f.readFault = fault;
+      check(await ask(id), await ask(id, 'resumeQuote'), `${label} ${fault}`);
+      f.client.credentials.access = access; f.readFault = undefined;
+    }
+    assert.equal(f.posts.length, posts, label);
+  }
+  return { generate, ask, kept, reminded, reads };
+}
+
+test('tasks resume keeps the original error when only reading fails, once every input has its task', async t => {
+  const f = await gateway(t), { generate, ask, kept, reads } = unreadable(f);
+  const single = await f.media.estimate({ model: SEEDREAM, input: { prompt: 'one' } });
+  assert.ok((await generate(single)).task_id);
+  await reads(single.quote_id, kept, 'single', [429, 401, 403, 503, 'disconnect', 'login']);
+
+  const whole = await f.media.estimate({ model: SEEDREAM, inputs: [{ prompt: 'two' }, { prompt: 'three' }] });
+  assert.equal((await generate(whole)).submission_state, 'accepted');
+  await reads(whole.quote_id, kept, 'batch');
+
+  // CLI versions before 0.20 saved the task IDs of a batch without its receipts.
+  const older = await f.state.read('quotes', whole.quote_id);
+  delete older.batch_record;
+  await f.state.write('quotes', older.id, older);
+  await reads(whole.quote_id, kept, 'older record');
+
+  // Replacements finish a batch the balance stopped, once and twice. Any of its quotes can be resumed later.
+  for (const prompts of [['four', 'five'], ['six', 'seven', 'eight']]) {
+    f.delta = 0; f.balance = 2.05; f.reset();
+    const quotes = [await f.media.estimate({ model: SEEDREAM, inputs: prompts.map(prompt => ({ prompt })) })];
+    assert.equal((await generate(quotes[0])).task_ids.length, 1);
+    while (quotes.length < prompts.length) {
+      f.balance = 100; f.delta += 10000; f.reset();
+      const { details: { replacement } } = await ask(quotes.at(-1).quote_id);
+      quotes.push(replacement);
+      if (quotes.length < prompts.length) f.balance = 2.05 + f.delta / 10000;
+      assert.equal((await generate(replacement)).batch_summary.all_accepted, quotes.length === prompts.length);
+    }
+    await reads(quotes.at(-1).quote_id, kept, `last of ${prompts.length}`);
+    for (const [n, { quote_id }] of quotes.slice(0, -1).entries()) {
+      const label = `quote ${n + 1} of ${prompts.length}`, answer = await ask(quote_id);
+      assert.equal(answer.code, 'replacement_submitted', label);
+      kept(answer, await ask(quote_id, 'resumeQuote'), label);
+      await reads(quote_id, kept, label, ['login']);
+    }
+  }
+});
+
+test('tasks resume keeps the reminder when reading fails for a batch accepted in part or a quote it cannot read', async t => {
+  const f = await gateway(t), { generate, ask, reminded, reads } = unreadable(f);
+  const single = await f.media.estimate({ model: SEEDREAM, input: { prompt: 'zero [lost]' } });
+  await assert.rejects(generate(single));
+  await reads(single.quote_id, reminded, 'single', ['login']);
+
+  // Closed for good with one input accepted and one refused: saved as submitted, but only part of it was accepted.
+  const closed = await f.media.estimate({ model: SEEDREAM, inputs: [{ prompt: 'one' }, { prompt: 'two [denied]' }] });
+  assert.equal((await generate(closed)).submission_state, 'partial');
+  assert.equal((await f.state.read('quotes', closed.quote_id)).state, 'submitted');
+  assert.ok((await f.media.resume(closed.quote_id)).text.startsWith(CHECK_FIRST));
+  await reads(closed.quote_id, reminded, 'closed in part');
+
+  // Three generations: the last was accepted whole, but the one before it still holds an input whose outcome is unknown.
+  const root = await f.media.estimate({ model: 'gpt-image-2', inputs: ['three', 'four', 'five', 'six [lost]', 'seven'].map(prompt => ({ prompt, size: '1:1' })) });
+  f.balance = 40;
+  assert.deepEqual((await generate(root)).batch_summary.remaining_indices, [2, 3, 4]);
+  f.balance = 1000; f.delta = 10000; f.reset();
+  const { details: { replacement: second } } = await ask(root.quote_id);
+  await reads(root.quote_id, reminded, 'replacement not approved', ['login']);
+  assert.deepEqual((await generate(second)).batch_summary.unknown_indices, [3]);
+  f.recovered = true;
+  const { details: { replacement: third } } = await ask(second.quote_id);
+  assert.deepEqual(third.original_indices, [4]);
+  const last = await generate(third);
+  assert.equal(last.task_ids.length, 1); assert.deepEqual(last.batch_summary.unknown_indices, [3]);
+  assert.ok((await f.media.resume(third.quote_id)).text.startsWith(CHECK_FIRST));
+  await reads(third.quote_id, reminded, 'third generation');
+  for (const { quote_id } of [root, second]) {
+    reminded(await ask(quote_id), await ask(quote_id, 'resumeQuote'), 'earlier generation');
+    await reads(quote_id, reminded, 'earlier generation', ['login']);
+  }
+  // Without the record of an earlier generation nothing shows that every input was accepted.
+  await fs.rm(f.state.file('quotes', root.quote_id));
+  await reads(third.quote_id, reminded, 'lost record');
+
+  // A damaged record that names itself as its replacement is not followed forever.
+  await f.state.write('quotes', closed.quote_id, { ...await f.state.read('quotes', closed.quote_id), replacement: { quote_id: closed.quote_id } });
+  const { read } = f.state;
+  let count = 0;
+  f.state.read = function (...args) { if (++count > 50) throw new Error('Too many reads.'); return read.apply(this, args); };
+  await reads(closed.quote_id, reminded, 'damaged record', ['login']);
+  f.state.read = read;
+  assert.ok(count < 50);
+
+  const missing = '00000000-0000-4000-8000-000000000000';
+  reminded(await ask(missing), await ask(missing, 'resumeQuote'), 'missing');
+  await fs.writeFile(f.state.file('quotes', closed.quote_id), '{');
+  reminded(await ask(closed.quote_id), await ask(closed.quote_id, 'resumeQuote'), 'unreadable');
 });
 
 test(`seed ${SEED}: one batch quote prices each of 1-50 inputs and the total exactly, and approves only those inputs`, async t => {
