@@ -78,6 +78,8 @@ CLI checks cannot prove that the assistant has loaded a skill. A successful resu
 
 `auth login` and `setup` accept `--timeout SECONDS` (30–900, default 180). Keep the login process running until it reports completion. If it times out or is interrupted, start a new login and open the new link. The local callback page acknowledges receipt and returns you to the assistant for verification; it does not claim the account connection was verified. Repeated callbacks are refused and the browser page clears the authorization query from its visible URL.
 
+Login commands copied from an EvoLink page can carry `--src CODE`, a fixed code for the page or button they came from: `evolink auth login --src "CODE"`. After a new login succeeds, the CLI sends the code once to `mcp.evolink.ai` with that login, so EvoLink can count, with your account, where new logins come from. The option is optional, and only `auth login` and `setup` accept it; `setup` sends nothing when it reuses an existing login. A value that is not a valid code is ignored. A report that fails is not shown, retried or saved, and never fails the login. When a login stops before it completes, the error gives the full command to run again, code included; run it as it is. An older release answers `Invalid command option`: run the command without `--src` and its value, or upgrade.
+
 The installer copies SKILL.md and its bundled references, records their hashes and CLI version, and skips identical installations. `skills status` distinguishes missing, current, outdated, legacy, unmanaged, modified and conflicting installations. The unmodified published 0.5.0 or 0.5.1 skill migrates automatically. Local changes are preserved by default. Only after choosing to replace those changes, run:
 
 ```sh

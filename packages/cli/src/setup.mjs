@@ -1,21 +1,25 @@
 import { prerequisites, verifyModels } from './doctor.mjs';
 import { installSkill, skillStatus, validateAgent } from './skills.mjs';
-import { CliError, errorView, requireThat } from './errors.mjs';
+import { entryCode } from './entry-source.mjs';
+import { CliError, errorView, requireThat, retryWith, tryAgain } from './errors.mjs';
 import { CLI_VERSION } from './version.mjs';
 import { updateAdvice } from './update.mjs';
 
 const LOGIN_ERRORS = new Set(['login_required', 'invalid_session', 'login_expired']);
 
 export async function setup({ state, server, credentials, client, mcp = client, agent = 'all', skillHome, noBrowser = false,
-  timeout = 180_000, signal, progress = () => {}, version, platform, update }) {
+  timeout = 180_000, signal, progress = () => {}, version, platform, update, src }) {
   client = mcp;
   validateAgent(agent);
-  return state.lock('setup', async () => {
+  // The code of the page this command was copied from, handed back until there is a login.
+  const code = entryCode(src);
+  let connected = false, signedIn = false;
+  const recovery = () => `evolink setup --agent ${agent}${noBrowser ? ' --no-browser' : ''}${code && !signedIn && !connected ? ` --src ${code}` : ''}`;
+  const run = async () => {
     // The registry request runs alongside setup and never changes its outcome.
     const updating = update?.().catch(() => undefined);
     const steps = [];
-    let phase = 'preflight', connected = false, models = false, skills, authorization, result;
-    const recovery = () => `evolink setup --agent ${agent}${noBrowser ? ' --no-browser' : ''}`;
+    let phase = 'preflight', models = false, skills, authorization, result;
     try {
       progress('Setup: checking runtime, local state and secure credential storage.');
       const preflight = await prerequisites({ state, credentials, version, platform });
@@ -32,7 +36,7 @@ export async function setup({ state, server, credentials, client, mcp = client, 
       if (!needsLogin) {
         try {
           const balance = await client.call('check_balance');
-          requireThat(balance.ok === true, 'connection_failed', 'Balance verification failed. Retry the connection check.');
+          if (balance.ok !== true) throw tryAgain('connection_failed', 'Balance verification failed.', 'Retry the connection check.');
           authorization = balance.authorization;
           connected = true;
         } catch (error) {
@@ -43,7 +47,8 @@ export async function setup({ state, server, credentials, client, mcp = client, 
       phase = 'login';
       if (needsLogin) {
         progress('Setup: browser approval is required. Keep this command running until login finishes.');
-        await credentials.login({ noBrowser, timeout, signal, progress });
+        await credentials.login({ noBrowser, timeout, signal, progress, src: code });
+        signedIn = true;
       }
       steps.push({ name: 'login', status: 'passed', reused: !needsLogin });
       phase = 'connection';
@@ -66,6 +71,7 @@ export async function setup({ state, server, credentials, client, mcp = client, 
         ...(authorization ? { authorization } : {}), ...(client.apiUrl ? { transport: 'rest', api_origin: client.apiUrl.origin } : {}),
         assistant_discovery: 'not_checked', next_step: skills.next_step };
     } catch (error) {
+      if (code && !signedIn && !connected) retryWith(error, recovery());
       const view = errorView(error);
       steps.push({ name: phase, status: 'failed', error: view });
       result = { ok: false, setup_complete: false, cli_version: CLI_VERSION, agent, phase,
@@ -80,5 +86,7 @@ export async function setup({ state, server, credentials, client, mcp = client, 
       if (advice) progress(advice);
     }
     return result;
-  });
+  };
+  try { return await state.lock('setup', run); }
+  catch (error) { throw code && !signedIn && !connected ? retryWith(error, recovery()) : error; }
 }
