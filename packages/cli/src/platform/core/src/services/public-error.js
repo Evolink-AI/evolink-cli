@@ -1,5 +1,7 @@
 // Copyright 2024 EvoLink AI. SPDX-License-Identifier: Apache-2.0
 // Generated from Evolink-AI/evolink-mcp; adapted for direct REST operations. See platform/LICENSE and platform/NOTICE.
+import { DASHBOARD_URL } from './http-policy.js';
+import { tagDashboard, trackedLink } from './utm.js';
 /** Only bounded public primitives may cross an error boundary. Result URLs use a separate delivery contract. */
 export function publicIdentifier(value) {
     return typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value)
@@ -58,7 +60,7 @@ export function publicLabel(value) {
 const PASSED_ON_KEYS = new Set(['api_error', 'api_task']);
 const PASSED_ON_LINE = /^\s*(All task fields|All fields|Error response) from the EvoLink API/;
 /** The longest a failure's own text gets, as publicText cuts one string. */
-const TOOL_TEXT_MAX = 2000;
+export const TOOL_TEXT_MAX = 2000;
 function passedOn(value) {
     try {
         return JSON.parse(JSON.stringify(value));
@@ -83,6 +85,28 @@ export function publicToolText(text) {
         lines.push(cleaned);
     }
     return lines.join('\n');
+}
+/**
+ * A tool's own text with its Dashboard link tagged; the API's response lines stay as they are. A failure's text is
+ * tagged after the cut above, and only when its own lines still fit: the tag never pushes out words the user needs.
+ */
+export function tagOwnText(text, max = Infinity) {
+    const lines = text.split('\n').map(line => PASSED_ON_LINE.test(line) ? line : tagDashboard(line));
+    return lines.filter(line => !PASSED_ON_LINE.test(line)).join('\n').length <= max ? lines.join('\n') : text;
+}
+/** The same for structured content: the Dashboard as action_url, and our own sentences in any field. dashboardCheck tags dashboard_url itself. */
+export function tagOwnFields(value, key = '') {
+    if (PASSED_ON_KEYS.has(key))
+        return value;
+    if (typeof value === 'string') {
+        return (value === DASHBOARD_URL && key === 'action_url' ? trackedLink(value) : tagDashboard(value));
+    }
+    if (Array.isArray(value))
+        return value.map(item => tagOwnFields(item, key));
+    if (value && typeof value === 'object') {
+        return Object.fromEntries(Object.entries(value).map(([name, nested]) => [name, tagOwnFields(nested, name)]));
+    }
+    return value;
 }
 export function publicErrorDetails(value, depth = 0, seen = new WeakSet(), key = '') {
     if (PASSED_ON_KEYS.has(key))

@@ -34,9 +34,9 @@ export function registerCheckBalance(server, config) {
                 spent_credits: credits.token.used_credits,
                 spent_usd: usdOf(credits.token.used_credits),
                 has_limit: !credits.token.unlimited_credits,
-                top_up_url: trackedLink(TOP_UP_URL, 'top_up'),
+                top_up_url: trackedLink(TOP_UP_URL),
                 ...(signedIn ? {
-                    mcp_settings_url: trackedLink(MCP_CONSOLE_URL, 'api_keys'),
+                    mcp_settings_url: trackedLink(MCP_CONSOLE_URL),
                     authorization: { mode: 'oauth', key_name: MCP_KEY_NAME, key_scope: 'account',
                         shared_clients: ['cli', 'mcp'], quota_scope: 'shared_account_key', permission_scope: 'shared_account_key',
                         pause_scope: 'shared_account_key', logout_scope: 'current_oauth_session' },
@@ -60,8 +60,8 @@ export function registerCheckBalance(server, config) {
                 if (left < LOW_BALANCE_CREDITS) {
                     const state = left <= 0 ? 'used up' : 'nearly used up';
                     lines.push(signedIn
-                        ? `The EvoLink MCP limit is ${state} (it is a limit, not the account balance); the user can raise it at ${trackedLink(MCP_CONSOLE_URL, 'api_keys')} (the key named "${MCP_KEY_NAME}").`
-                        : `This API key's limit is ${state}; raise it at ${trackedLink(API_KEYS_URL, 'api_keys')}.`);
+                        ? `The EvoLink MCP limit is ${state} (it is a limit, not the account balance); the user can raise it at ${trackedLink(MCP_CONSOLE_URL)} (the key named "${MCP_KEY_NAME}").`
+                        : `This API key's limit is ${state}; raise it at ${trackedLink(API_KEYS_URL)}.`);
                 }
             }
             if (daily) {
@@ -80,7 +80,7 @@ export function registerCheckBalance(server, config) {
             }
             if (balance < LOW_BALANCE_CREDITS)
                 lines.push('The account balance is low; paid generations may be refused.');
-            lines.push(`Top up: ${trackedLink(TOP_UP_URL, 'top_up')}`);
+            lines.push(`Top up: ${trackedLink(TOP_UP_URL)}`);
             return ok(lines.join('\n'), structured);
         }
         catch (error) {

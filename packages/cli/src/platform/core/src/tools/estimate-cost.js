@@ -210,7 +210,7 @@ async function addBalance(config, estimate, lines, structured) {
             const enough = balance >= estimate.max_credits;
             structured.enough_balance = enough;
             if (!enough)
-                lines.push(`The account balance may not cover this; top up at ${trackedLink(TOP_UP_URL, 'top_up')}.`);
+                lines.push(`The account balance may not cover this; top up at ${trackedLink(TOP_UP_URL)}.`);
         }
         // The key's own limit is checked before the balance: warn now instead of failing on submit.
         if (!credits.token.unlimited_credits) {
@@ -226,8 +226,8 @@ async function addBalance(config, estimate, lines, structured) {
                 structured.enough_limit = enoughLimit;
                 if (!enoughLimit) {
                     lines.push(signedIn
-                        ? `The EvoLink MCP limit may not cover this. It is a limit the user set, not the account balance; they can raise it at ${trackedLink(MCP_CONSOLE_URL, 'api_keys')} (the key named "${MCP_KEY_NAME}").`
-                        : `This API key's limit may not cover this; raise it at ${trackedLink(API_KEYS_URL, 'api_keys')}.`);
+                        ? `The EvoLink MCP limit may not cover this. It is a limit the user set, not the account balance; they can raise it at ${trackedLink(MCP_CONSOLE_URL)} (the key named "${MCP_KEY_NAME}").`
+                        : `This API key's limit may not cover this; raise it at ${trackedLink(API_KEYS_URL)}.`);
                 }
             }
         }

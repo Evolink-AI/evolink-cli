@@ -1,12 +1,12 @@
 // Copyright 2024 EvoLink AI. SPDX-License-Identifier: Apache-2.0
 // Generated from Evolink-AI/evolink-mcp; adapted for direct REST operations. See platform/LICENSE and platform/NOTICE.
 import { CredentialError } from '../config.js';
-import { publicIdentifier, publicErrorDetails, publicToolText } from '../services/public-error.js';
+import { TOOL_TEXT_MAX, publicIdentifier, publicErrorDetails, publicToolText, tagOwnFields, tagOwnText } from '../services/public-error.js';
 import { processCredentialsAllowed } from '../request-context.js';
 import { ApiHttpError } from '../services/api-client.js';
 import { CREDITS_PER_USD, formatCredits, formatUsd } from '../services/error-handler.js';
 import { API_KEYS_URL, DASHBOARD_URL, PaidRequestOutcomeUnknownError, RequestTimeoutError, SubmissionNotStartedError, TaskQueryTimeoutError } from '../services/http-policy.js';
-import { trackedLink } from '../services/utm.js';
+import { RECORDS_AT, trackedLink } from '../services/utm.js';
 import { TaskResponseError } from '../services/task-response.js';
 /** Free lookups: clients can run them without asking. */
 export const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -14,19 +14,22 @@ export const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempoten
 export const PAID = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 /** Changes stored state without spending money (uploads). */
 export const WRITES = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
-export const DASHBOARD_CHECK_GUIDANCE = `Check your task and account records in the EvoLink Dashboard: ${DASHBOARD_URL}. Sign in with the same EvoLink account and keep the original task ID. This link does not confirm completion, charges or refunds.`;
-export function dashboardCheck() {
-    return { dashboard_url: DASHBOARD_URL, dashboard_guidance: DASHBOARD_CHECK_GUIDANCE };
+/** Written with the plain link; ok() and failure() tag it as the text goes out. */
+export const DASHBOARD_CHECK_GUIDANCE = `${RECORDS_AT}${DASHBOARD_URL}. Sign in with the same EvoLink account and keep the original task ID. This link does not confirm completion, charges or refunds.`;
+/** The CLI passes its own link: it adds these fields after its platform call ended, where trackedLink no longer knows the caller. */
+export function dashboardCheck(link = trackedLink) {
+    const url = link(DASHBOARD_URL);
+    return { dashboard_url: url, dashboard_guidance: DASHBOARD_CHECK_GUIDANCE.replace(DASHBOARD_URL, () => url) };
 }
 /** The media_seconds argument of estimate_cost and the generate tools. */
 export const MEDIA_SECONDS_MAX = 3_600;
 export const MEDIA_SECONDS_DESCRIPTION = 'Duration of one input video or audio in seconds. For multiple Seedance reference, editing or extension videos, Kling 4 reference videos, PixVerse V7 reference videos or Muse Video 2 edit videos, omit media_seconds and supply pricing_parameters.input_seconds as one number per clip in an array. Seedance edits use the first array item for output. Without a list the maximum is reserved. For generated audio with unknown duration, only an expected output length for an illustrative estimate. For Gemini Omni Flash, the length of the input video, or of the reference videos (the longest one\'s), which its reference price counts. It is not sent to the model, and EvoLink charges by the measured duration. It cannot establish max_cost_usd for unknown output duration or for per-second video requests with video_urls, video_url or source_task_id, whose billing is not fully covered by published prices.';
 /** Text and structured content carry the same facts: some clients show the model only one of them. */
 export function ok(text, structured, resources = []) {
-    return { content: [{ type: 'text', text }, ...resources], structuredContent: { ok: true, ...structured } };
+    return { content: [{ type: 'text', text: tagOwnText(text) }, ...resources], structuredContent: tagOwnFields({ ok: true, ...structured }) };
 }
 export function failure(text, structured) {
-    return { content: [{ type: 'text', text: publicToolText(text) }], structuredContent: { ok: false, ...(structured.charged === 'no' ? { submission_state: 'not_submitted' } : {}), ...publicErrorDetails(structured) }, isError: true };
+    return { content: [{ type: 'text', text: tagOwnText(publicToolText(text), TOOL_TEXT_MAX) }], structuredContent: tagOwnFields({ ok: false, ...(structured.charged === 'no' ? { submission_state: 'not_submitted' } : {}), ...publicErrorDetails(structured) }), isError: true };
 }
 /** A refusal speaks for this attempt only: an earlier one with the same ID may have been charged. */
 export function repeatNotice(text, data, list = 'list_tasks') {
@@ -102,7 +105,7 @@ function infoFor(error) {
         category: 'unauthorized',
         message,
         next_step: processCredentialsAllowed()
-            ? `Set EVOLINK_API_KEY (create a key at ${trackedLink(API_KEYS_URL, 'api_keys')}), or configure EVOLINK_CREDENTIAL_HELPER with an API-key helper. The browser CLI uses \`evolink auth login\` independently.`
+            ? `Set EVOLINK_API_KEY (create a key at ${trackedLink(API_KEYS_URL)}), or configure EVOLINK_CREDENTIAL_HELPER with an API-key helper. The browser CLI uses \`evolink auth login\` independently.`
             : 'Ask the user to reconnect EvoLink in this client. If it keeps failing, retry in a few minutes.',
         retryable: false,
     };

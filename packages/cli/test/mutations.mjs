@@ -44,7 +44,10 @@ const mutants = [
   ['balance-short-gap', 'src/media.mjs', 'Math.max(0, needed - balance)', 'Math.max(0, needed)'],
   ['balance-short-rounds-down', 'src/media.mjs', 'Math.ceil(Number((Math.max(0, needed - balance) * 10).toFixed(6)))', 'Math.round(Number((Math.max(0, needed - balance) * 10).toFixed(6)))'],
   ['balance-short-upper-end', 'src/media.mjs', 'const needed = quote.estimate?.max_credits', 'const needed = quote.estimate?.min_credits'],
-  ['balance-short-link', 'src/media.mjs', "campaign: 'cli', content: 'top_up' })", "campaign: 'mcp_local', content: 'top_up' })"],
+  ['balance-short-link', 'src/media.mjs', 'topUp: cliLink(TOP_UP_URL)', 'topUp: TOP_UP_URL'],
+  ['site-link-source', 'src/media.mjs', "const cliLink = url => withUtm(url, 'cli');", "const cliLink = url => withUtm(url, 'mcp_local');"],
+  ['site-link-accepted', 'src/media.mjs', 'e.details.dashboard_url ?? cliLink(DASHBOARD_URL)', 'cliLink(DASHBOARD_URL)'],
+  ['site-link-accepted-missing', 'src/media.mjs', 'e.details.dashboard_url ?? cliLink(DASHBOARD_URL)', 'e.details.dashboard_url ?? DASHBOARD_URL'],
   ['balance-short-next-step', 'src/media.mjs', "cause.code === 'insufficient_balance' ? cause.details?.next_step : undefined;", "false ? cause.details?.next_step : undefined;"],
   ['balance-short-figures', 'src/media.mjs', 'short !== undefined && `short by about ${money(short)}`,', ''],
   ['mcp-limit', 'src/media.mjs', 'quote.enough_limit !== false', 'true'],
@@ -116,7 +119,7 @@ const mutants = [
   ['batch-family-no-post', 'src/media.mjs', "waiting ? 'not_submitted' : action", "waiting ? 'partial' : action"],
   ['batch-family-old-action', 'src/media.mjs', "const reason = activePause(record);", "const reason = record.lastStop;"],
   ['batch-family-probe-owner', 'src/media.mjs', "ref && ref.slice(0, 35) === row.billingRef.slice(0, 35)", "ref"],
-  ['batch-family-tag', 'src/media.mjs', "limitAction(reason, (url, content) => withUtm(url, { source: 'cli', campaign: 'cli', content }))", "limitAction(reason)"],
+  ['batch-family-tag', 'src/media.mjs', 'limitAction(reason, cliLink)', 'limitAction(reason)'],
   ['batch-family-fees', 'src/media.mjs', 'const status = await this.client.refreshClosedBatch', "const status = quote.parent_quote ? 'verified' : await this.client.refreshClosedBatch"],
   ['batch-family-identity', 'src/media.mjs', 'const changed = ref && ref !== record.billingRef;', 'const changed = false;'],
   ['batch-family-mixed', 'src/media.mjs', "const mixed = record.items.includes('blocked')", "const mixed = false"],
@@ -552,6 +555,7 @@ for (const [name, file, before, after] of selected) {
       : name.startsWith('workflow-') ? ['workflow.test.mjs']
       : name.startsWith('ad-refresh-') ? ['ad-refresh.test.mjs']
       : name.startsWith('balance-short-') ? ['balance-shortfall.test.mjs']
+      : name.startsWith('site-link-') ? ['site-links.test.mjs']
       : name.startsWith('entry-') ? ['entry-source.test.mjs']
       : name.startsWith('account-pricing-') ? ['account-pricing.test.mjs']
       : ['media.test.mjs', 'auth.test.mjs', 'acceptance.test.mjs', 'readiness.test.mjs', 'setup.test.mjs', 'skills.test.mjs'];

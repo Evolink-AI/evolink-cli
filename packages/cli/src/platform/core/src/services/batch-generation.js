@@ -143,12 +143,12 @@ export function requiresIdentityCheck(reason) {
 }
 export function limitAction(reason, link = trackedLink) {
     if (reason === 'account_balance_insufficient' || reason === 'wallet_cooldown') {
-        const action_url = link(TOP_UP_URL, 'top_up');
+        const action_url = link(TOP_UP_URL);
         const message = reason === 'wallet_cooldown' ? 'Wait for the cooldown and check your balance at ' : 'Add account credits at ';
         return { action_url, message: message + action_url + '.' };
     }
     if (reason && ['key_quota_exhausted', 'key_daily_quota_exhausted', 'mcp_limit_reached', 'mcp_daily_limit_reached'].includes(reason)) {
-        const action_url = link(API_KEYS_URL, 'api_keys');
+        const action_url = link(API_KEYS_URL);
         return { action_url, message: 'Check the ' + (reason.includes('daily') ? 'daily' : 'total') + ' key limit at ' + action_url + '.' };
     }
 }

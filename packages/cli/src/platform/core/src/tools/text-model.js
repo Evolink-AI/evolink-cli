@@ -17,7 +17,7 @@ export function textModelHint(catalog, query) {
     const pricing = currentRequestCredentials()?.http?.client === 'cli'
         ? 'evolink models pricing --model ' + id : 'get_pricing_rules with model "' + id + '"';
     return { model_id: id, modality: 'text', guidance: id + ' is a text model. This tool supports images, video and audio. '
-            + 'Use ' + pricing + ' for rates. If no pricing rule is available, check ' + trackedLink('https://evolink.ai/pricing', 'pricing') + ' for this model. '
+            + 'Use ' + pricing + ' for rates. If no pricing rule is available, check ' + trackedLink('https://evolink.ai/pricing') + ' for this model. '
             + 'Use a compatible EvoLink text API for generation.' };
 }
 export function textModelRefusal(catalog, model) {

@@ -64,7 +64,7 @@ For a comparison (`--purpose compare`), write the whole-ad target sheet and time
 - That confirmation is the approval for the quotes inside the total: after it, estimate each generation and submit it with `--confirm` without asking again, as long as the running total stays within the estimate.
 - Ask again only when the total would be exceeded, when a decision is the user's, when the finished ad needs a new attempt, or, on the draft route, once the draft is delivered: then ask whether to convert it to 1080p or 4K. Estimate and confirm each conversion on its own; it is not part of the total, so the confirmation above does not cover it.
 - If the client can show a question with answers to pick, ask through it: the suggested answer first, and room for the user to type a different one. Otherwise ask in one short message.
-- At delivery, show the actual charge next to the estimated total. If the user wants detail, break the charge down by task; they can also list their tasks with `evolink tasks list --json`, or sign in to the dashboard with the same EvoLink account, where every call is listed: https://evolink.ai/dashboard
+- At delivery, show the actual charge next to the estimated total. If the user wants detail, break the charge down by task; they can also list their tasks with `evolink tasks list --json`, or sign in to the dashboard with the same EvoLink account, where every call is listed: https://evolink.ai/dashboard?utm_source=cli
 
 ## If something stops the run
 

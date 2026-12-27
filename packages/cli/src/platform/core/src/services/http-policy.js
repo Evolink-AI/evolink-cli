@@ -18,6 +18,7 @@ export const WORKFLOW_CALL_SOURCE = 'mcp_workflow';
 /** Public site for console links in errors and results. */
 export const EVOLINK_SITE = 'https://evolink.ai';
 export const DASHBOARD_URL = `${EVOLINK_SITE}/dashboard`;
+export const LOGS_URL = `${EVOLINK_SITE}/dashboard/logs`;
 export const TOP_UP_URL = `${EVOLINK_SITE}/dashboard/credits`;
 export const API_KEYS_URL = `${EVOLINK_SITE}/dashboard/keys`;
 /**

@@ -218,12 +218,12 @@ test('a failed read exits non-zero with the service\'s code and next step; a cut
   // The service passes on the gateway's own answer: its category names the cause, its code is the gateway's raw one.
   f.responses.analyze_video = () => ({ error: { status: 402, category: 'account_balance_insufficient', code: 'insufficient_quota',
     headline: 'Your EvoLink account balance is too low for this request.', message: 'Your EvoLink account balance is too low for this request.',
-    next_step: 'Ask the user to top up at https://evolink.ai/dashboard/credits?utm_source=cli&utm_medium=mcp&utm_campaign=cli&utm_content=top_up, then retry.',
+    next_step: 'Ask the user to top up at https://evolink.ai/dashboard/credits?utm_source=cli, then retry.',
     retryable: false, retry: 'after_fix' }, status: 'failed', charged: 'no' });
   const broke = await read();
   assert.equal(broke.code, 1);
   assert.equal(broke.view.error.code, 'account_balance_insufficient', 'the account category is the code, as in every other command');
-  assert.match(broke.view.error.details.error.next_step, /top up at https:\/\/evolink\.ai\/dashboard\/credits\?utm_source=cli/, 'the top-up link is kept');
+  assert.match(broke.view.error.details.error.next_step, /top up at https:\/\/evolink\.ai\/dashboard\/credits\?utm_source=cli, then retry\.$/, 'the top-up link is kept');
 
   for (const [error, code] of [
     [{ category: 'account_balance_insufficient', code: 'insufficient_quota' }, 'account_balance_insufficient'],

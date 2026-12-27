@@ -129,7 +129,7 @@ export function registerSearchModels(server, config) {
                 from_unit: start?.unit,
                 parameters_documented: !!entry.spec,
                 reference_inputs: referenceInputs(entry.spec),
-                docs: entry.spec ? trackedLink(entry.spec.docs, 'model_docs') : undefined,
+                docs: entry.spec ? trackedLink(entry.spec.docs) : undefined,
                 ...(preference ? { recommendation: { basis: preference.basis, family: preference.family, use_case: preference.use_case } } : {}),
             }));
             const lines = [

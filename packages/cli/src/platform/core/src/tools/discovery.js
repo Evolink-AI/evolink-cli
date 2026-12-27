@@ -70,7 +70,7 @@ export function registerDiscovery(server, config) {
                     ...(preference ? [`Platform preference for ${preference.use_case}`] : [])],
                 selection: { keyword_score: match.score, platform_preference: specialized ? 'platform_preference' : preference?.basis },
                 starting_price: entry.priced ? startingPrice(entry.priced) : undefined,
-                docs: trackedLink(entry.spec.docs, 'model_docs'),
+                docs: trackedLink(entry.spec.docs),
             }));
             const next = models.length ? 'Compare parameters with get_model, then estimate_cost using the actual input. Ask for approval before generating.'
                 : 'No documented model met all filters. Try broader keywords with search_models; do not silently drop a required reference kind.';
@@ -114,7 +114,7 @@ export function registerDiscovery(server, config) {
                 return { entry, matches: terms.every(term => own.includes(term) || byAlias(term)), matched, matchedAlias };
             }).filter(item => item.matches).sort((a, b) => b.matched.length - a.matched.length || a.entry.id.localeCompare(b.entry.id));
             const documents = hits.slice(0, limit).map(({ entry, matched, matchedAlias }) => ({
-                model: entry.id, title: entry.spec.title, url: trackedLink(entry.spec.docs, 'model_docs'),
+                model: entry.id, title: entry.spec.title, url: trackedLink(entry.spec.docs),
                 ...(matchedAlias ? { matched_alias: matchedAlias } : {}),
                 excerpts: matched.slice(0, 5).map(([parameter, value]) => ({ parameter, text: (value.description ?? `Documented ${parameter} parameter`).slice(0, 300) })),
             }));

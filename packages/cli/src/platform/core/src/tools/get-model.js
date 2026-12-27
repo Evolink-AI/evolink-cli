@@ -114,7 +114,7 @@ export function registerGetModel(server, config) {
                 tool: `generate_${entry.kind}`,
             };
             if (spec) {
-                const docs = trackedLink(spec.docs, 'model_docs');
+                const docs = trackedLink(spec.docs);
                 lines.push(`Docs: ${docs}`, '', 'Input parameters (pass them in input):');
                 const names = Object.keys(spec.params).sort((a, b) => Number(!!spec.params[b].required) - Number(!!spec.params[a].required));
                 for (const name of names)
