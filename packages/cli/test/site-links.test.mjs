@@ -164,7 +164,7 @@ test('the installed skill tells the assistant to use the returned links, and its
   const links = [];
   for (const file of files) {
     const text = await fs.readFile(path.join(dir, file), 'utf8');
-    for (const [link] of text.matchAll(/https:\/\/(?:[a-z0-9-]+\.)*evolink\.ai[^\s)`"'>]*/g)) links.push(`${file} ${link}`);
+    for (const [link] of text.matchAll(/https:\/\/(?:[a-z0-9-]+\.)*evolink\.ai[^\s)`"'>]*/g)) links.push(`${file.replaceAll('\\', '/')} ${link}`);
   }
   assert.deepEqual(links.sort(), [
     'SKILL.md https://evolink.ai/dashboard/credits?utm_source=cli',
