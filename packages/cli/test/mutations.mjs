@@ -373,6 +373,11 @@ const mutants = [
   ['entry-old-sentence', 'src/errors.mjs', 'cleanView(error, error.reason)', 'cleanView(error)'],
   ['entry-option-without-code', 'src/cli.mjs', "argv.map((arg, i) => arg === '--src' && (argv[i + 1] === undefined || argv[i + 1].startsWith('-')) ? '--src=' : arg)", 'argv'],
   ['entry-any-command', 'src/cli.mjs', "'auth status': [2],", "'auth status': [2, 'src'],"],
+  // Without an input video, --media-seconds is an audio's length (2026-12-28).
+  ['audio-only-length-priced', 'src/platform/core/src/services/pricing-quote-client.js', 'mediaSeconds = undefined;', 'void mediaSeconds;'],
+  ['audio-only-two-lengths', 'src/platform/core/src/services/pricing-quote-client.js', ' && !Number(pricingParameters.input_seconds ?? 0))', ')'],
+  ['audio-only-repeated-length', 'src/platform/core/src/services/pricing-rules-estimate.js', "=== String(options.mediaSeconds) ? ['input_seconds'] : []", '=== String(options.mediaSeconds) ? [] : []'],
+  ['audio-only-replacement-total', 'src/media.mjs', 'pricing_quote?.total_uc !== fresh.pricing_quote?.total_uc', 'false'],
 ];
 
 // Mutants of the update, login, local-wait and quote-refresh changes run only the test that covers them, which keeps the CI matrix fast.
@@ -558,6 +563,7 @@ for (const [name, file, before, after] of selected) {
       : name.startsWith('site-link-') ? ['site-links.test.mjs']
       : name.startsWith('entry-') ? ['entry-source.test.mjs']
       : name.startsWith('account-pricing-') ? ['account-pricing.test.mjs']
+      : name.startsWith('audio-only-') ? ['audio-only-quotes.test.mjs']
       : ['media.test.mjs', 'auth.test.mjs', 'acceptance.test.mjs', 'readiness.test.mjs', 'setup.test.mjs', 'skills.test.mjs'];
     const tests = files.map(n => path.join(home, 'test', n));
     const selection = PATTERNS[name] ? [`--test-name-pattern=${PATTERNS[name]}`] : [];

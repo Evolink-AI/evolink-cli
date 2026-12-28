@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { requestAccountQuote } from './api-client.js';
 import { getPricingRules, PricingMoney } from './pricing-rules-client.js';
-import { isSeedance26Flash, isSeedanceEdit } from './seedance-input.js';
+import { isSeedanceEdit } from './seedance-input.js';
 import { searchUsage } from './search-usage.js';
 import { effectiveMjV7EditPrompt } from './mj-prompt.js';
 import { CONSERVATIVE_QUOTE_PARAMETERS, derivedQuoteParameter, derivedUsage, isRuleDefaultWord } from './pricing-derived.js';
@@ -243,6 +243,10 @@ export function automaticSeedance(model, duration) {
     return String(duration) === '-1'
         && /^seedance-2\.[56]-(?:flash-)?(?:(?:text|image|reference)-to-video|video-extend)$/.test(model);
 }
+/** The rule bills input video seconds and the model takes its videos in video_urls, but this input has none: a given length is not a video's. */
+export function lacksInputVideo(declared, entry, input) {
+    return declared.has('input_seconds') && !!entry.spec?.params.video_urls && !(Array.isArray(input.video_urls) && input.video_urls.length);
+}
 /** Map only declared billing parameters. Prompts and asset URLs stay in generation input. */
 export function prepareQuoteParameters(rule, entry, input, pricingParameters = {}, mediaSeconds, allowMissingUsage = false) {
     const declared = new Map((rule.parameters ?? []).map(p => [p.name, p]));
@@ -260,8 +264,8 @@ export function prepareQuoteParameters(rule, entry, input, pricingParameters = {
     const documented = (key) => entry.spec?.params[key] ?? nestedSpec[key];
     const given = (key) => input[key] !== undefined ? input[key] : nestedSpec[key] ? nestedInput[key] : undefined;
     const model = entry.id ?? '';
-    // Without input videos media_seconds is an audio length, which this model never bills.
-    if (isSeedance26Flash(model) && !(Array.isArray(input.video_urls) && input.video_urls.length))
+    // Another input_seconds stays in conflict with media_seconds below, so the lower of the two never becomes the price.
+    if (lacksInputVideo(declared, entry, input) && !Number(pricingParameters.input_seconds ?? 0))
         mediaSeconds = undefined;
     if (/^seedance-2\.6-(?:flash-)?(?:(?:text|image|reference)-to-video|video-edit|video-extend)$/.test(model)
         && input.content_filter === false && !declared.has('content_filter')) {
