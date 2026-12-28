@@ -26,7 +26,7 @@ export class Api {
     };
   }
   context(access, name, deadline) {
-    // linkCampaign: site links the CLI shows are tagged utm_campaign=cli, not as the local MCP package.
+    // linkCampaign: site links the CLI shows are tagged utm_source=cli, not as the local MCP package.
     // deadline (performance.now() ms): the local wait's own limit, which shared task reads never run past.
     return { serviceChannel: { accessToken: access.access_token }, batchLogin: access.binding, temporaryCredential: !!this.credentials.token, clientName: 'EvoLink CLI', linkCampaign: 'cli',
       http: { fetch: this.fetchFn, signal: this.signal, userAgent: USER_AGENT, client: 'cli', version: CLI_VERSION,

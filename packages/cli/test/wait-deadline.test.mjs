@@ -53,7 +53,7 @@ test('real CLI: a gateway that never answers ends tasks wait at its limit with a
   assert.equal(result.view.error.code, 'wait_timeout');
   const details = result.view.error.details;
   assert.equal(details.task_id, id); assert.equal(details.status_check, 'unverified');
-  assert.equal(details.dashboard_url, 'https://evolink.ai/dashboard');
+  assert.equal(details.dashboard_url, 'https://evolink.ai/dashboard?utm_source=cli');
   assert.match(result.view.error.message, /does not cancel the task/);
   assert.doesNotMatch(result.view.error.message, /still running/i);
   assert.ok(result.ms >= 1500 && result.ms < 4500, `took ${Math.round(result.ms)} ms`);
@@ -121,7 +121,7 @@ test('after a verified status, rounds that cannot verify it again report it as u
   const old = new Date(Date.now() - 10_000).toISOString();
   const verified = { task_id: id, status: 'processing', type: 'image', read_at: old, status_check: 'verified' };
   const unverifiedView = error => error.code === 'wait_timeout' && error.details.status_check === 'unverified'
-    && error.details.last_status === 'processing' && error.details.dashboard_url === 'https://evolink.ai/dashboard'
+    && error.details.last_status === 'processing' && error.details.dashboard_url === 'https://evolink.ai/dashboard?utm_source=cli'
     && /could not be verified \(last verified: processing\)/.test(error.message) && !/Last verified status/.test(error.message);
   // Later rounds run out of time.
   let { calls, media } = fakeMedia(home, async n => {
@@ -149,7 +149,7 @@ test('a round that ran out of time continues while the wait has time; if none ve
   ({ calls, media } = fakeMedia(home, async () => { await delay(200); throw new CliError('task_query_timeout', 'The wait limit was reached.'); }));
   const started = performance.now();
   await assert.rejects(media.wait(id, { timeout: 2 }), error => error.code === 'wait_timeout' && error.details.status_check === 'unverified'
-    && error.details.dashboard_url === 'https://evolink.ai/dashboard' && !/still running/i.test(error.message));
+    && error.details.dashboard_url === 'https://evolink.ai/dashboard?utm_source=cli' && !/still running/i.test(error.message));
   assert.ok(performance.now() - started < 2150);
 
   ({ calls, media } = fakeMedia(home, async () => { throw new CliError('server_error', 'EvoLink could not complete this operation.'); }));

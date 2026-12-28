@@ -15,6 +15,7 @@ import { isQwenTTSModel, qwenTTSInput } from '../services/qwen-tts-tokens.js';
 import { isMiniMaxH3ImageModel } from '../services/minimax-h3-image-tokens.js';
 import { CLIENT_REQUEST_ID_PATTERN, monotonicNow, newRunId, remainingMs } from '../services/http-policy.js';
 import { formatUsd } from '../services/error-handler.js';
+import { tagDashboard } from '../services/utm.js';
 import { DASHBOARD_CHECK_GUIDANCE, MEDIA_SECONDS_DESCRIPTION, MEDIA_SECONDS_MAX, PAID, apiErrorOf, dashboardCheck, errorResult, failure, money, ok, progressReporter, retryText, usdOf } from './shared.js';
 import { textModelRefusal } from './text-model.js';
 import { RESULT_DELIVERY_GUIDANCE, TERMINAL_STATUSES, describeTask, waitForTask } from './task-format.js';
@@ -733,7 +734,7 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
                 return Number.isSafeInteger(uc) && uc >= 0 ? uc : undefined;
             }),
             onPause: (reason, accepted, processed, unsent) => {
-                pausedMessage = `Batch paused. ${unsent} unsent. ID ${batchId}. ${reason.message} Check all receipts before continuing.`;
+                pausedMessage = tagDashboard(`Batch paused. ${unsent} unsent. ID ${batchId}. ${reason.message} Check all receipts before continuing.`);
                 if (token !== undefined)
                     void extra.sendNotification({ method: 'notifications/progress',
                         params: { progressToken: token, progress: processed, total: count, message: `${pausedMessage} ${accepted} accepted so far.` } }).catch(() => undefined);

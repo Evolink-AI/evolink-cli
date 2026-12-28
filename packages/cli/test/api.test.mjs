@@ -330,10 +330,9 @@ test('site links the CLI shows are tagged as the CLI, not as the local MCP packa
   assert.ok(docs.length > 0, 'documented models carry a docs link');
   for (const link of docs) {
     assert.match(link, /^https:\/\/evolink\.ai\//);
-    assert.match(link, /[?&]utm_source=mcp_other&utm_medium=mcp&utm_campaign=cli&utm_content=model_docs$/);
-    assert.doesNotMatch(link, /mcp_local/);
+    assert.match(link, /\?utm_source=cli$/);
   }
   const model = await client.call('get_model', { model: search.models.find(row => row.docs).id });
-  assert.match(JSON.stringify(model), /utm_campaign=cli/);
-  assert.doesNotMatch(JSON.stringify(model), /utm_campaign=mcp_local/);
+  assert.match(JSON.stringify(model), /[?&]utm_source=cli"/);
+  assert.doesNotMatch(JSON.stringify(model), /mcp_local|utm_medium/);
 });

@@ -10,6 +10,9 @@ import { withUtm } from './platform/core/src/services/utm.js';
 import { dashboardCheck, money, repeatNotice } from './platform/core/src/tools/shared.js';
 import { NEXT_READ_MIN_MS, pollIntervalMs } from './platform/core/src/tools/task-format.js';
 
+/** Site links written here, outside a platform call, where the shared core's trackedLink would not know the caller. */
+const cliLink = url => withUtm(url, 'cli');
+
 /** Longest single get_task round inside a local wait; each round shares the wait's one deadline. */
 const WAIT_ROUND_SECONDS = 30;
 const ROUND_PAUSE_MS = 500;
@@ -49,7 +52,7 @@ function expiredQuote(quote, id, resume) {
     : batch ? `This quote expired at ${at}, so its batch cannot be finished with it. Check ${collect ? `${collect} and ${list}` : list} first to see which inputs went through; use only the current replacement offered by the original batch. Do not start a separate batch. Nothing was submitted.`
       : `This quote expired at ${at}, so its submission cannot be recovered with it. Check ${list} first to see whether it went through; only if it did not, estimate it again and, after the user approves, submit it as a new generation. Nothing was submitted.`;
   return new CliError('quote_expired', message, { quote_id: id, client_request_id: quote.client_request_id, expired_at: at, submission_allowed: false,
-    ...(ids.length ? { task_ids: ids } : {}), next_step: resume ? collect ?? list : `evolink estimate --refresh-quote ${id}`, ...(resume ? dashboardCheck() : {}) });
+    ...(ids.length ? { task_ids: ids } : {}), next_step: resume ? collect ?? list : `evolink estimate --refresh-quote ${id}`, ...(resume ? dashboardCheck(cliLink) : {}) });
 }
 
 /**
@@ -104,7 +107,7 @@ function waitTimeout(taskId, last) {
     : `Stopped waiting at the timeout. ${WAIT_STOPS_LOCAL} Its latest status could not be verified${last?.status ? ` (last verified: ${last.status})` : ''}. Query it with evolink tasks get ${taskId}.`,
   { task_id: taskId, status_check: verified ? 'verified' : 'unverified',
     ...(last?.status ? { last_status: last.status } : {}), ...(last?.read_at ? { read_at: last.read_at } : {}),
-    ...(verified ? {} : dashboardCheck()), recovery: `evolink tasks wait ${taskId}` });
+    ...(verified ? {} : dashboardCheck(cliLink)), recovery: `evolink tasks wait ${taskId}` });
 }
 
 function pause(ms, signal) {
@@ -149,8 +152,7 @@ export function balanceShortfall(quote) {
   const needed = quote.estimate?.max_credits, balance = quote.balance_credits;
   const short = Number.isFinite(needed) && Number.isFinite(balance)
     ? Math.ceil(Number((Math.max(0, needed - balance) * 10).toFixed(6))) / 10 : undefined;
-  // Tagged as the CLI by hand: this runs outside a platform call, where the shared core's trackedLink would not know the caller.
-  return { needed, balance, short, topUp: withUtm(TOP_UP_URL, { source: 'cli', campaign: 'cli', content: 'top_up' }) };
+  return { needed, balance, short, topUp: cliLink(TOP_UP_URL) };
 }
 
 function insufficientBalance(quote) {
@@ -304,7 +306,7 @@ export class Media {
       { ...details, task_ids: active.task_ids, recovery: `evolink tasks batch --ids ${active.task_ids.join(',')}` });
     if (RECOVERABLE.includes(active?.state)) throw new CliError('quote_superseded',
       `This quote was replaced by quote ${activeId}, whose submission is unverified. Recover that quote; do not create a new request.`,
-      { ...details, ...(isBatch(active) ? dashboardCheck() : { recovery: `evolink tasks resume --quote ${activeId}` }) });
+      { ...details, ...(isBatch(active) ? dashboardCheck(cliLink) : { recovery: `evolink tasks resume --quote ${activeId}` }) });
     throw new CliError('quote_superseded', `This quote was replaced by quote ${activeId}. Show the user that quote and obtain approval for it.`,
       { ...details, next_step: `After the user approves, run evolink generate ${kind} --quote ${activeId} --confirm.` });
   }
@@ -328,7 +330,7 @@ export class Media {
       if (hidden) quote.batch_record.receiptGuard.hidden = false;
     }
     requireThat(!(quote.history || quote.original_indices || quote.budget || quote.expected_ref) || !!quote.parent_quote,
-      'batch_check_required', 'The original authorization is missing. Check the original batch before continuing.', dashboardCheck());
+      'batch_check_required', 'The original authorization is missing. Check the original batch before continuing.', dashboardCheck(cliLink));
     Object.defineProperty(quote, 'verifiedLogin', { value: access.binding });
     requireThat(quote.args_hash === hash(quote.args), 'quote_changed', 'The saved request changed. Estimate again.');
     return quote;
@@ -355,7 +357,7 @@ export class Media {
       const parent = await this.state.read('quotes', row.parent_quote);
       requireThat(!seen.has(row.id) && parent?.replacement?.quote_id === row.id &&
         parent.replacement.request_id === row.client_request_id && parent.batch_record?.retired,
-        'batch_check_required', 'The original batch cannot verify this replacement. Resume the original batch and check the current offer.', dashboardCheck());
+        'batch_check_required', 'The original batch cannot verify this replacement. Resume the original batch and check the current offer.', dashboardCheck(cliLink));
       seen.add(row.id);
       row = parent;
       rows.unshift(row);
@@ -458,7 +460,7 @@ export class Media {
     return this.state.lock(`quote-${lock}`, async () => {
       const quote = await this.load(id, resume);
       const family = await this.batchFamily(id);
-      requireThat(family.lock === lock, 'batch_check_required', 'Check the original batch before continuing.', dashboardCheck());
+      requireThat(family.lock === lock, 'batch_check_required', 'Check the original batch before continuing.', dashboardCheck(cliLink));
       requireThat(quote.type === kind, 'quote_type_mismatch', 'Use the media type shown in the saved quote.');
       const batch = isBatch(quote);
       if (quote.task_id) return { ...await this.client.call('get_task', { task_id: quote.task_id, wait_seconds: 0 }), quote_id: id, recovered: true };
@@ -467,18 +469,18 @@ export class Media {
       await this.requireActive(quote, kind);
       if (quote.parent_quote) {
         requireThat(Number.isFinite(family.started) && this.now() < family.started + RECOVERY_WINDOW_MS,
-          'recovery_window_passed', 'The original batch recovery window has ended. Verify original tasks and charges.', dashboardCheck());
+          'recovery_window_passed', 'The original batch recovery window has ended. Verify original tasks and charges.', dashboardCheck(cliLink));
         const parent = await this.state.read('quotes', quote.parent_quote);
         requireThat(parent?.replacement?.quote_id === id && quote.history && quote.budget &&
           parent.batch_record?.retired && parent.replacement.request_id === quote.client_request_id,
-          'batch_check_required', 'The original replacement authorization is missing. Verify the original tasks and charges.', dashboardCheck());
+          'batch_check_required', 'The original replacement authorization is missing. Verify the original tasks and charges.', dashboardCheck(cliLink));
         requireThat(!quote.budget.confirmation_blocked, 'batch_check_required',
-          'The original budget cannot be verified. Check earlier tasks and charges before continuing.', dashboardCheck());
+          'The original budget cannot be verified. Check earlier tasks and charges before continuing.', dashboardCheck(cliLink));
       }
       if (quote.parent_quote && quote.refresh_required) throw replacementRefresh(quote, quote.refresh_required);
       if (quote.parent_quote && quote.state === 'refused') throw new CliError('submission_refused',
         'The replacement was refused. Check the original refusal and account permissions. Do not change the request ID or submit a separate batch.',
-        { quote_id: id, client_request_id: quote.client_request_id, batch_summary: await this.receipts(quote), original_error: quote.refusal_code, submission_allowed: false, ...dashboardCheck() });
+        { quote_id: id, client_request_id: quote.client_request_id, batch_summary: await this.receipts(quote), original_error: quote.refusal_code, submission_allowed: false, ...dashboardCheck(cliLink) });
       if (!resume && quote.budget?.increase_usd && quote.state === 'quoted') {
         requireThat(confirmed && Number.isFinite(approvedTotal) && approvedTotal >= quote.budget.minimum_total_usd && approvedTotal <= 10000,
           'batch_budget_exceeded', 'An explicit new total budget is required for this replacement.', { budget: quote.budget, submission_allowed: false });
@@ -497,7 +499,7 @@ export class Media {
         const eligible = await this.canContinue(quote, summary, family.started);
         throw new CliError('submission_already_started', 'This batch already started. Check the original receipts. Do not create a new request ID.',
           { quote_id: id, batch_summary: summary, resume_allowed: eligible,
-            ...(eligible ? { recovery: `evolink tasks resume --quote ${id}` } : dashboardCheck()) });
+            ...(eligible ? { recovery: `evolink tasks resume --quote ${id}` } : dashboardCheck(cliLink)) });
       }
       requireThat(resume ? RECOVERABLE.includes(quote.state) : quote.state === 'quoted',
         'submission_already_started', 'A submission already started. Use tasks resume with this quote; do not create a new request ID.',
@@ -505,11 +507,11 @@ export class Media {
       // Past the gateway's 24 hours the original request ID no longer prevents a second paid task.
       if (resume) requireThat(this.now() < (quote.approved_at ?? quote.created_at) + RECOVERY_WINDOW_MS, 'recovery_window_passed',
         'This request ID was first submitted more than 23 hours ago. EvoLink keeps a request ID for 24 hours, so replaying it now could create and charge a new task. Check recent tasks with evolink tasks list --since 2d instead.',
-        { quote_id: id, client_request_id: quote.client_request_id, submission_allowed: false, ...dashboardCheck() });
+        { quote_id: id, client_request_id: quote.client_request_id, submission_allowed: false, ...dashboardCheck(cliLink) });
       if (resume && batch && (quote.state === 'submitting' || quote.check_required)) {
         const summary = await this.receipts(quote);
         throw new CliError('batch_check_required', `Check the original tasks with evolink tasks list --since 2d. ${summaryText(summary)}`,
-          { task_ids: quote.task_ids, submission_allowed: false, batch_summary: summary, ...dashboardCheck() });
+          { task_ids: quote.task_ids, submission_allowed: false, batch_summary: summary, ...dashboardCheck(cliLink) });
       }
       if (resume && batch && quote.state === 'partial' && quote.batch_record?.retired && !quote.check_required)
         throw await this.closedBatch(quote);
@@ -583,7 +585,7 @@ export class Media {
           await this.state.write('quotes', id, quote);
           throw new CliError(e.code || 'task_response_invalid', e.message, { ...e.details,
             quote_id: id, client_request_id: quote.client_request_id, status_check: 'unverified',
-            dashboard_url: DASHBOARD_URL,
+            dashboard_url: e.details.dashboard_url ?? cliLink(DASHBOARD_URL),
             recovery: `evolink tasks get ${acceptedId}` }, e.exitCode);
         }
         quote.state = !resume && e.details?.charged === 'no' && ['not_submitted', 'rejected'].includes(e.details?.submission_state) ? 'refused' : 'outcome_unknown';
@@ -592,7 +594,7 @@ export class Media {
         const approval = resume && replayRefusal(e);
         if (approval) throw new CliError(approval, `${approval === 'price_changed' ? 'The price rose since the quote was approved' : 'The quote expired'}, so the replay was not sent, and the original submission remains unverified. Check evolink tasks list --since 2d first to see whether it went through; only if it did not, estimate it again and, after the user approves, submit it as a new generation.`,
           { ...(e.details || {}), charged: 'unknown', submission_state: 'outcome_unknown', quote_id: id, client_request_id: quote.client_request_id, submission_allowed: false,
-            next_step: 'evolink tasks list --since 2d', ...dashboardCheck() }, e.exitCode);
+            next_step: 'evolink tasks list --since 2d', ...dashboardCheck(cliLink) }, e.exitCode);
         throw new CliError(resume ? 'outcome_unknown' : e.code || 'outcome_unknown', resume ? 'The original submission remains unverified. The replay could not proceed; check recent tasks with the original request ID before preparing any new generation.' : e.message, { ...(e.details || {}), ...(quote.state === 'outcome_unknown' ? { charged: 'unknown', submission_state: 'outcome_unknown' } : {}), quote_id: id, client_request_id: quote.client_request_id,
           recovery: `evolink tasks resume --quote ${id}` }, e.exitCode);
       }
@@ -692,7 +694,7 @@ export class Media {
       const waiting = !!record.waitingForBalance && !record.attempted && record.items.every(item => item === null);
       const reason = activePause(record);
       const action = ref !== null && !mixed && !waiting && summary.remaining_indices.length
-        ? limitAction(reason, (url, content) => withUtm(url, { source: 'cli', campaign: 'cli', content })) : undefined;
+        ? limitAction(reason, cliLink) : undefined;
       const identity = requiresIdentityCheck(reason) && summary.remaining_indices.length > 0;
       const complete = verified.state === 'submitted' && summary && !mixed &&
         !summary.unknown_indices.length && ids.length === verified.args.inputs.length;
@@ -727,7 +729,7 @@ export class Media {
         error.details.next_step = 'Balance checks are temporarily unavailable. Keep your task IDs and check this closed batch again later.';
       } else {
         error.message = 'Verify the original billing account and charges before continuing.';
-        error.details = { submission_allowed: false, resume_allowed: false, ...dashboardCheck() };
+        error.details = { submission_allowed: false, resume_allowed: false, ...dashboardCheck(cliLink) };
       }
     };
     const status = await this.client.refreshClosedBatch(row, quote.verifiedLogin).catch(() => 'hidden');
@@ -814,7 +816,7 @@ export class Media {
     if (resume && !quote.batch_record) {
       quote.state = previous;
       await this.state.write('quotes', id, quote);
-      throw new CliError('batch_check_required', 'This older quote has no verifiable batch record. Check the original tasks before requesting another estimate.', dashboardCheck());
+      throw new CliError('batch_check_required', 'This older quote has no verifiable batch record. Check the original tasks before requesting another estimate.', dashboardCheck(cliLink));
     }
     try { result = await this.client.call(`generate_${kind}`, request, { batchJournal }); } catch (error) { failure = error; }
     const preflight = replayRefusal(failure) ?? (failure?.code === 'estimate_unavailable' ? failure.code : undefined);
@@ -898,7 +900,7 @@ export class Media {
       if (!taskIds.length) throw error;
       throw new CliError('quote_session_changed',
         'Some inputs may already have been accepted. Verify task receipts in the original account. Do not resubmit.',
-        { submission_allowed: false, resume_allowed: false, ...dashboardCheck() });
+        { submission_allowed: false, resume_allowed: false, ...dashboardCheck(cliLink) });
     }
     const view = { ...outcome, batch_summary: summary, quote_id: id, client_request_id: quote.client_request_id, task_ids: taskIds, text: cliBatchText(outcome.text, id, taskIds),
       ...(taskIds.length ? { collect: `evolink tasks batch --ids ${taskIds.join(',')}` } : {}),

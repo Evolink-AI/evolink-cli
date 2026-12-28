@@ -457,9 +457,9 @@ export async function batchBudget(config, record, prices, deadline, auth = {}) {
     }
     const signedIn = currentCredentialMode() === 'signed_in';
     const label = signedIn ? MCP_KEY_NAME : 'API key';
-    const keys = trackedLink(API_KEYS_URL, 'api_keys');
+    const keys = trackedLink(API_KEYS_URL);
     const limits = [
-        { reason: 'account_balance_insufficient', name: 'Account balance', url: trackedLink(TOP_UP_URL, 'top_up'),
+        { reason: 'account_balance_insufficient', name: 'Account balance', url: trackedLink(TOP_UP_URL),
             left: balance - [...Object.values(record.uncertain ?? {}), ...history.filter(e => e.unknown)].reduce((sum, value) => sum + (value.held ?? 0), 0) },
         { reason: signedIn ? 'mcp_limit_reached' : 'key_quota_exhausted', name: label + ' total limit', url: keys,
             left: total - held.reduce((sum, item) => sum + (item.held ?? 0), 0) },

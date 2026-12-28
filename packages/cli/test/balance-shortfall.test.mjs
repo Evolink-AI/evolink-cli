@@ -13,7 +13,7 @@ import { Mcp } from './legacy-mcp.mjs';
 import { formatCredits } from '../src/platform/core/src/services/error-handler.js';
 import { fixture } from './fixture.mjs';
 
-const TOP_UP = 'https://evolink.ai/dashboard/credits?utm_source=cli&utm_medium=mcp&utm_campaign=cli&utm_content=top_up';
+const TOP_UP = 'https://evolink.ai/dashboard/credits?utm_source=cli';
 const quote = (needed, balance, extra = {}) => ({ input_valid: true, enough_limit: true, enough_daily_limit: true,
   enough_balance: balance === undefined ? false : balance >= needed, ...(balance === undefined ? {} : { balance_credits: balance }),
   estimate: { status: 'estimated', min_usd: needed / 68, max_usd: needed / 68, min_credits: needed, max_credits: needed }, ...extra });

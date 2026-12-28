@@ -133,8 +133,9 @@ test('Ad Refresh result downloads the selected version once into a new MP4',asyn
   assert.ok(savedHook.text.includes(first.video_url+' (download by '+first.expires_at+')'));
   assert.ok(savedHook.text.includes('Saved the hook on its own: '+savedHook.path));
   result.hook_clips=[{...first,video_url:null,expires_at:null}];
-  result.text='Search https://evolink.ai/dashboard/logs for task ID '+first.task_id;
+  result.text='Search https://evolink.ai/dashboard/logs?utm_source=cli for task ID '+first.task_id;
   const taskOnly=await fetchVersion();
+  assert.equal(taskOnly.text,result.text);
   assert.equal(taskOnly.ok,false);assert.equal(taskOnly.downloaded,false);assert.equal(taskOnly.hook_clips[0].task_id,first.task_id);
   assert.equal(downloads.length,2);
   delete options.index;

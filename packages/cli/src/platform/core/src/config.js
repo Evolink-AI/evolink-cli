@@ -89,7 +89,7 @@ export function getApiKey() {
     catch {
         // Return one stable recovery message without echoing helper stderr or key material.
     }
-    throw new CredentialError(`No EvoLink API key is available. Set EVOLINK_API_KEY to a key from ${trackedLink(API_KEYS_URL, 'api_keys')}, ` +
+    throw new CredentialError(`No EvoLink API key is available. Set EVOLINK_API_KEY to a key from ${trackedLink(API_KEYS_URL)}, ` +
         'or set EVOLINK_CREDENTIAL_HELPER to an API-key helper that implements `credential get`. ' +
         'The browser-login @evolinkai/cli does not export API keys; use its own `evolink auth login` workflow or hosted MCP for OAuth.');
 }

@@ -40,12 +40,12 @@ test('real CLI get rejects four HTTP-200 anomalies and blocks download without c
     const result = await cli(f, home, ['tasks', 'get', id]);
     assert.equal(result.code, 1); assert.equal(result.view.ok, false); assert.equal(result.view.error.code, code);
     assert.equal(result.view.error.details.task_id, id); assert.equal(result.view.error.details.status_check, 'unverified');
-    assert.equal(result.view.error.details.dashboard_url, 'https://evolink.ai/dashboard');
-    assert.ok(result.view.error.details.text.includes('https://evolink.ai/dashboard'));
+    assert.equal(result.view.error.details.dashboard_url, 'https://evolink.ai/dashboard?utm_source=cli');
+    assert.ok(result.view.error.details.text.includes('https://evolink.ai/dashboard?utm_source=cli'));
     assert.doesNotMatch(JSON.stringify(result.view), /foreign\.test|secret.png/);
   }
   const text = await cli(f, home, ['tasks', 'get', id], false);
-  assert.equal(text.code, 1); assert.ok(text.stderr.includes('https://evolink.ai/dashboard'));
+  assert.equal(text.code, 1); assert.ok(text.stderr.includes('https://evolink.ai/dashboard?utm_source=cli'));
   assert.ok(text.stderr.includes('Sign in with the same EvoLink account'));
   const output = path.join(home, 'must-not-exist.png');
   const result = await cli(f, home, ['download', id, '--output', output]);
@@ -78,7 +78,7 @@ test('real CLI persists an ID-only accepted receipt despite a bad follow-up read
   const generated = await cli(f, home, ['generate', 'image', '--quote', quote.view.quote_id, '--confirm']);
   assert.equal(generated.code, 0); assert.equal(generated.view.submission_state, 'accepted');
   assert.equal(generated.view.status, undefined); assert.equal(generated.view.status_check, 'unverified');
-  assert.equal(generated.view.dashboard_url, 'https://evolink.ai/dashboard');
+  assert.equal(generated.view.dashboard_url, 'https://evolink.ai/dashboard?utm_source=cli');
   const saved = await state.read('quotes', quote.view.quote_id);
   assert.equal(saved.state, 'submitted'); assert.equal(saved.task_id, generated.view.task_id); assert.equal(f.paid.size, 1);
   const paidCalls = f.calls.filter(call => call.name === 'generate_image').length;
@@ -100,11 +100,11 @@ test('real CLI retains base page and marks missing details; explicit batches pre
   assert.equal(result.view.tasks[0].details_available, false); assert.deepEqual(result.view.details_missing, [id]);
   assert.equal(result.view.tasks[0].details_reason, 'read_failed'); assert.equal(result.view.details_status, 'unavailable');
   assert.deepEqual(result.view.details_retry_task_ids, [id]); assert.equal(result.view.last_page, 1);
-  assert.equal(result.view.dashboard_url, 'https://evolink.ai/dashboard');
+  assert.equal(result.view.dashboard_url, 'https://evolink.ai/dashboard?utm_source=cli');
   f.batchResponse = { data: [{ id, status: 'completed' }, { id: 'task-bad', status: 'future' }, { id: 'task-foreign', status: 'completed', results: ['https://foreign.test/private'] }] };
   result = await cli(f, home, ['tasks', 'batch', '--ids', `${id},task-bad`]);
   assert.equal(result.code, 0); assert.equal(result.view.partial, true); assert.equal(result.view.tasks.length, 1);
-  assert.equal(result.view.dashboard_url, 'https://evolink.ai/dashboard');
+  assert.equal(result.view.dashboard_url, 'https://evolink.ai/dashboard?utm_source=cli');
   assert.doesNotMatch(JSON.stringify(result.view), /foreign\.test|task-foreign/);
 });
 

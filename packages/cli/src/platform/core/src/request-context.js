@@ -2,6 +2,7 @@
 // Generated from Evolink-AI/evolink-mcp; adapted for direct REST operations. See platform/LICENSE and platform/NOTICE.
 import { AsyncLocalStorage } from 'node:async_hooks';
 const storage = new AsyncLocalStorage();
+const linkStorage = new AsyncLocalStorage();
 let processCredentialsDisabled = false;
 let processClientName;
 let processLinkCampaign = 'mcp_local';
@@ -38,13 +39,25 @@ export function currentClientName() {
 export function setProcessLinkCampaign(campaign) {
     processLinkCampaign = campaign;
 }
-/** What site links need to know about the caller: the hosted request's own values, otherwise the stdio client's. */
+/** The caller's name and edition: the hosted request's own values, otherwise the stdio client's. */
 export function currentLinkContext() {
     const scoped = storage.getStore();
-    if (scoped) {
-        return { clientId: scoped.clientId, clientName: sanitizeClientName(scoped.clientName), campaign: scoped.linkCampaign ?? processLinkCampaign };
-    }
+    if (scoped)
+        return { clientName: sanitizeClientName(scoped.clientName), campaign: scoped.linkCampaign ?? processLinkCampaign };
     return { clientName: processClientName, campaign: processLinkCampaign };
+}
+/**
+ * Tags this call's site links with another edition: the hosted workflow tools
+ * write the links the EvoLink CLI shows. Links only; the request keeps its
+ * credentials and its own linkCampaign, which also decide sign-in advice and
+ * batch pauses.
+ */
+export function runWithLinkCampaign(campaign, fn) {
+    return linkStorage.run(campaign, fn);
+}
+/** The edition to tag a site link with. */
+export function currentLinkCampaign() {
+    return linkStorage.getStore() ?? currentLinkContext().campaign;
 }
 /** Printable ASCII only, at most 64 characters, so it is safe in a header and a log line. */
 export function sanitizeClientName(value) {

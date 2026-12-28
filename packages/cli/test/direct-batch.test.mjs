@@ -325,7 +325,7 @@ test('tasks resume follows the same rule: at a higher price or past the expiry n
   f.delta = 1000; f.reset();
   await assert.rejects(at(f, saved.created_at + 3 * 3_600_000, () => f.media.resume(quote.quote_id)), error => {
     assert.equal(error.code, 'price_changed'); assert.equal(error.details.charged, 'unknown'); assert.equal(error.details.submission_state, 'outcome_unknown');
-    assert.equal(error.details.next_step, `${CHECK_FIRST} evolink tasks list --since 2d`); assert.equal(error.details.submission_allowed, false); assert.ok(error.details.dashboard_url);
+    assert.equal(error.details.next_step, `${CHECK_FIRST} evolink tasks list --since 2d`); assert.equal(error.details.submission_allowed, false); assert.equal(error.details.dashboard_url, 'https://evolink.ai/dashboard?utm_source=cli');
     assert.equal(error.message, CHECK_FIRST + '\nThe price rose since the quote was approved, so the replay was not sent, and the original submission remains unverified. Check evolink tasks list --since 2d first to see whether it went through; only if it did not, estimate it again and, after the user approves, submit it as a new generation.');
     return true;
   });
@@ -335,7 +335,7 @@ test('tasks resume follows the same rule: at a higher price or past the expiry n
     await assert.rejects(at(f, saved.expires_at + offset, () => f.media.resume(quote.quote_id)), error => {
       assert.equal(error.code, 'quote_expired', `${offset} ${delta}`);
       assert.equal(error.message, `${CHECK_FIRST}\nThis quote expired at ${expiry}, so its submission cannot be recovered with it. Check evolink tasks list --since 2d first to see whether it went through; only if it did not, estimate it again and, after the user approves, submit it as a new generation. Nothing was submitted.`);
-      assert.equal(error.details.next_step, `${CHECK_FIRST} evolink tasks list --since 2d`); assert.equal(error.details.submission_allowed, false); assert.ok(error.details.dashboard_url);
+      assert.equal(error.details.next_step, `${CHECK_FIRST} evolink tasks list --since 2d`); assert.equal(error.details.submission_allowed, false); assert.equal(error.details.dashboard_url, 'https://evolink.ai/dashboard?utm_source=cli');
       return true;
     });
   }
@@ -1307,6 +1307,7 @@ test('family closed outage: ' + fault, async t => {
   } else {
     assert.equal(read.task_ids, undefined);
     assert.equal(read.batch_summary, undefined);
+    if (fault !== 'relogin') assert.equal(read.dashboard_url, 'https://evolink.ai/dashboard?utm_source=cli');
   }
   assert.equal(f.posts.length, 1);
 });
@@ -1450,10 +1451,7 @@ for (const [status, code, expected, page] of [
   }
   assert.equal(root.replacement_status.status, 'paused');
   assert.ok(root.action_url, 'A paused replacement must link to the corresponding dashboard page');
-  const link = new URL(root.action_url);
-  assert.equal(link.origin + link.pathname, 'https://evolink.ai/dashboard/' + page);
-  assert.equal(link.searchParams.get('utm_campaign'), 'cli');
-  assert.equal(link.searchParams.get('utm_content'), page === 'credits' ? 'top_up' : 'api_keys');
+  assert.equal(root.action_url, `https://evolink.ai/dashboard/${page}?utm_source=cli`);
   assert.equal(root.recovery, 'evolink tasks resume --quote ' + child.quote_id);
   f.probe = undefined;
   await f.media.resume(child.quote_id);
@@ -1482,7 +1480,8 @@ for (const event of ['login-changed', 'save-failed']) test('family saved receipt
     await assert.rejects(f.media.resume(child.quote_id), e => e.code === 'batch_check_required');
   } else {
     await assert.rejects(submit, e => e.code === 'quote_session_changed' && /may already have been accepted/.test(e.message) &&
-      !e.details?.task_ids && !e.details?.batch_summary && !e.details?.recovery);
+      !e.details?.task_ids && !e.details?.batch_summary && !e.details?.recovery &&
+      e.details.dashboard_url === 'https://evolink.ai/dashboard?utm_source=cli');
     await assert.rejects(f.media.resume(child.quote_id), e => e.code === 'quote_session_changed' && !e.details?.task_ids);
     f.client.credentials.access = access;
     const recovered = await f.media.resume(child.quote_id);

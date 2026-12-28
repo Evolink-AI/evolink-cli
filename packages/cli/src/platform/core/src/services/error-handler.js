@@ -3,7 +3,7 @@
 import { publicIdentifier, publicLabel, publicNumber, publicText } from './public-error.js';
 import { currentRequestCredentials, currentCredentialMode } from '../request-context.js';
 import { API_KEYS_URL, DASHBOARD_URL, MCP_CONSOLE_URL, MCP_KEY_NAME, TOP_UP_URL, siteUrl } from './http-policy.js';
-import { trackedLink } from './utm.js';
+import { CHARGES_AT, trackedLink } from './utm.js';
 /** Gateway display rate: 1 USD = 6.8 CNY and 1 CNY = 10 credits. */
 export const CREDITS_PER_USD = 68;
 const ACCOUNT_CODES = new Set(['insufficient_quota', 'insufficient_user_quota', 'quota_not_enough', 'account_balance_insufficient']);
@@ -210,39 +210,39 @@ function nextStep(category, info, mode) {
     const zone = text(details.reset_timezone);
     switch (category) {
         case 'payment_unverified':
-            return `Check the original tasks and charges with the same EvoLink account at ${action}. Do not automatically retry.`;
+            return `${CHARGES_AT}${action}. Do not automatically retry.`;
         case 'wallet_cooldown':
             return sentences(`Check your account balance and add credits at ${action}.`, info.retry_after_seconds ? `The reported cooldown is ${info.retry_after_seconds} seconds.` : undefined, 'Recheck the balance before continuing. Do not retry automatically.');
         case 'account_balance_insufficient':
-            return sentences(balance && `Balance: ${balance}.`, needed && `This request needs about ${needed}.`, `Ask the user to top up at ${action ?? trackedLink(TOP_UP_URL, 'top_up')}, then retry.`);
+            return sentences(balance && `Balance: ${balance}.`, needed && `This request needs about ${needed}.`, `Ask the user to top up at ${action ?? trackedLink(TOP_UP_URL)}, then retry.`);
         case 'mcp_limit_reached':
-            return sentences(limitFigures(details, 'EvoLink MCP limit'), needed && `This request needs about ${needed}.`, balance && `Account balance: ${balance} (not the problem).`, `Ask the user to raise or remove the EvoLink MCP limit at ${mcpLimitPlace(action ?? trackedLink(MCP_CONSOLE_URL, 'api_keys'), details)}; it is shared by every assistant connected to their EvoLink account, including the CLI.`, 'Do not retry until they have changed it.');
+            return sentences(limitFigures(details, 'EvoLink MCP limit'), needed && `This request needs about ${needed}.`, balance && `Account balance: ${balance} (not the problem).`, `Ask the user to raise or remove the EvoLink MCP limit at ${mcpLimitPlace(action ?? trackedLink(MCP_CONSOLE_URL), details)}; it is shared by every assistant connected to their EvoLink account, including the CLI.`, 'Do not retry until they have changed it.');
         case 'mcp_daily_limit_reached': {
             const used = credits(details.daily_used_credits);
             const limit = credits(details.daily_limit_credits);
-            return sentences(used && limit && `Today's EvoLink MCP spending: ${used} of the ${limit} daily limit.`, `It resets automatically at midnight${zone ? ` (${zone})` : ''}.`, balance && `Account balance: ${balance} (not the problem).`, `To continue today, ask the user to raise the EvoLink MCP daily limit at ${mcpLimitPlace(action ?? trackedLink(MCP_CONSOLE_URL, 'api_keys'), details)}; this daily limit is shared by CLI and MCP.`);
+            return sentences(used && limit && `Today's EvoLink MCP spending: ${used} of the ${limit} daily limit.`, `It resets automatically at midnight${zone ? ` (${zone})` : ''}.`, balance && `Account balance: ${balance} (not the problem).`, `To continue today, ask the user to raise the EvoLink MCP daily limit at ${mcpLimitPlace(action ?? trackedLink(MCP_CONSOLE_URL), details)}; this daily limit is shared by CLI and MCP.`);
         }
         case 'mcp_paused':
-            return `Ask the user to resume EvoLink MCP at ${mcpLimitPlace(action ?? trackedLink(MCP_CONSOLE_URL, 'api_keys'), details)} (switch it back on; this resumes the shared CLI and MCP key). Do not ask them to reconnect, and do not retry until it is resumed.`;
+            return `Ask the user to resume EvoLink MCP at ${mcpLimitPlace(action ?? trackedLink(MCP_CONSOLE_URL), details)} (switch it back on; this resumes the shared CLI and MCP key). Do not ask them to reconnect, and do not retry until it is resumed.`;
         case 'mcp_key_expired': {
             const expiredAt = typeof details.expired_at === 'number' && Number.isFinite(details.expired_at) && details.expired_at > 0
                 ? new Date(details.expired_at * 1000).toISOString().slice(0, 10)
                 : undefined;
-            return sentences(expiredAt && `The EvoLink MCP key expired on ${expiredAt} (UTC).`, `Ask the user to extend or clear the expiry date of the EvoLink MCP key at ${mcpLimitPlace(action ?? trackedLink(MCP_CONSOLE_URL, 'api_keys'), details)}.`, 'Do not ask them to reconnect, and do not retry until it is changed.');
+            return sentences(expiredAt && `The EvoLink MCP key expired on ${expiredAt} (UTC).`, `Ask the user to extend or clear the expiry date of the EvoLink MCP key at ${mcpLimitPlace(action ?? trackedLink(MCP_CONSOLE_URL), details)}.`, 'Do not ask them to reconnect, and do not retry until it is changed.');
         }
         case 'key_quota_exhausted': {
             const name = text(details.key_name);
-            return sentences(limitFigures(details, name ? `Limit of API key "${name}"` : 'API key limit'), needed && `This request needs about ${needed}.`, balance && `Account balance: ${balance} (not the problem).`, `Raise this API key's limit at ${action ?? trackedLink(API_KEYS_URL, 'api_keys')}.`);
+            return sentences(limitFigures(details, name ? `Limit of API key "${name}"` : 'API key limit'), needed && `This request needs about ${needed}.`, balance && `Account balance: ${balance} (not the problem).`, `Raise this API key's limit at ${action ?? trackedLink(API_KEYS_URL)}.`);
         }
         case 'key_daily_quota_exhausted':
-            return `It resets automatically at midnight${zone ? ` (${zone})` : ''}; to continue today, raise this API key's daily limit at ${action ?? trackedLink(API_KEYS_URL, 'api_keys')}.`;
+            return `It resets automatically at midnight${zone ? ` (${zone})` : ''}; to continue today, raise this API key's daily limit at ${action ?? trackedLink(API_KEYS_URL)}.`;
         case 'key_disabled':
-            return `This API key is disabled. Enable it at ${action ?? trackedLink(API_KEYS_URL, 'api_keys')}.`;
+            return `This API key is disabled. Enable it at ${action ?? trackedLink(API_KEYS_URL)}.`;
         case 'key_expired':
-            return `This API key has expired. Extend it at ${action ?? trackedLink(API_KEYS_URL, 'api_keys')}.`;
+            return `This API key has expired. Extend it at ${action ?? trackedLink(API_KEYS_URL)}.`;
         case 'model_not_allowed': {
             const allowed = Array.isArray(details.allowed_models) ? details.allowed_models.slice(0, 20).join(', ') : '';
-            return `This key may not use this model.${allowed ? ` Allowed models: ${allowed}.` : ''} Pick an allowed model, or change the key's model list at ${action ?? trackedLink(API_KEYS_URL, 'api_keys')}.`;
+            return `This key may not use this model.${allowed ? ` Allowed models: ${allowed}.` : ''} Pick an allowed model, or change the key's model list at ${action ?? trackedLink(API_KEYS_URL)}.`;
         }
         case 'unauthorized':
             if (currentRequestCredentials()?.linkCampaign === 'cli')
@@ -376,19 +376,19 @@ export function classifyGatewayError(status, body, retryAfterMs, headerRequestId
         actionUrl = DASHBOARD_URL;
     }
     else if (category === 'account_balance_insufficient' || category === 'wallet_cooldown') {
-        actionUrl = trackedLink(category === 'wallet_cooldown' ? TOP_UP_URL : siteUrl(text(error.action_url), TOP_UP_URL), 'top_up');
+        actionUrl = trackedLink(category === 'wallet_cooldown' ? TOP_UP_URL : siteUrl(text(error.action_url), TOP_UP_URL));
     }
     else if (MCP_LIMIT_CATEGORIES.has(category)) {
-        actionUrl = trackedLink(siteUrl(text(error.action_url), MCP_CONSOLE_URL), 'api_keys');
+        actionUrl = trackedLink(siteUrl(text(error.action_url), MCP_CONSOLE_URL));
     }
     else if (KEY_CATEGORIES.has(category)) {
-        actionUrl = trackedLink(siteUrl(text(error.action_url), API_KEYS_URL), 'api_keys');
+        actionUrl = trackedLink(siteUrl(text(error.action_url), API_KEYS_URL));
     }
     // The gateway serializes key_id as a decimal string. Apply the same checks as for an action URL.
     if ((MCP_LIMIT_CATEGORIES.has(category) || KEY_CATEGORIES.has(category))
         && (typeof error.key_id === 'number' || typeof error.key_id === 'string')
         && /^[1-9]\d{0,15}$/.test(String(error.key_id)) && Number.isSafeInteger(Number(error.key_id))) {
-        actionUrl = trackedLink(`${API_KEYS_URL}?key=${error.key_id}`, 'api_keys');
+        actionUrl = trackedLink(`${API_KEYS_URL}?key=${error.key_id}`);
     }
     const headline = headlineFor(category);
     const info = {
