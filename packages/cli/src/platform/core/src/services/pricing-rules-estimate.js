@@ -6,7 +6,7 @@ import { gatewayAuthHeaders } from '../config.js';
 import { currentRequestCredentials } from '../request-context.js';
 import { RequestTimeoutError } from './http-policy.js';
 import { PricingRulesError, getPricingRules, recentModelRules } from './pricing-rules-client.js';
-import { QuoteError, automaticSeedance, seedanceEditRoute, seedanceVideoPolicy, seedanceVideoReservation, multipleVideoLimit, compareDecimal, isUsageParameter, prepareQuoteParameters, quoteRequestHash, reservationErrorOrigin } from './pricing-quote-client.js';
+import { QuoteError, automaticSeedance, seedanceEditRoute, seedanceVideoPolicy, seedanceVideoReservation, multipleVideoLimit, compareDecimal, isUsageParameter, lacksInputVideo, prepareQuoteParameters, quoteRequestHash, reservationErrorOrigin } from './pricing-quote-client.js';
 import { isSeedance26Flash, prepareSeedanceInput } from './seedance-input.js';
 import { searchUsage } from './search-usage.js';
 import { CONSERVATIVE_QUOTE_PARAMETERS, seedream55Tier } from './pricing-derived.js';
@@ -632,8 +632,12 @@ export function calculateRulesEstimate(body, entry, input, options = {}) {
     // what the gateway reserves for this input. Leaving them out of the request hash lets a generation pass them or not.
     const ignored = isTokenImageModel(id) || isOmniTokenModel(id) || isQwenTTSModel(id) || isMiniMaxH3ImageModel(id)
         ? Object.keys(options.pricingParameters ?? {}).filter(name => declared.has(name) && (/tokens$/.test(name) || svgAuthor(name))).sort() : [];
-    const pricingParameters = ignored.length
-        ? Object.fromEntries(Object.entries(options.pricingParameters).filter(([name]) => !ignored.includes(name))) : options.pricingParameters;
+    // Up to 1.19.0 this length was priced and shown as input_seconds, which an assistant may pass back with its approval.
+    const repeated = lacksInputVideo(declared, entry, effectiveInput) && options.mediaSeconds !== undefined
+        && String(options.pricingParameters?.input_seconds) === String(options.mediaSeconds) ? ['input_seconds'] : [];
+    const unused = [...ignored, ...repeated];
+    const pricingParameters = unused.length
+        ? Object.fromEntries(Object.entries(options.pricingParameters).filter(([name]) => !unused.includes(name))) : options.pricingParameters;
     const reserved = reservation(rule, entry, effectiveInput, options.countPromptTokens, options.mediaSeconds);
     const params = { ...prepareQuoteParameters(rule, entry, reserved?.gpt ? withoutSvgAuthor(effectiveInput) : effectiveInput, pricingParameters, options.mediaSeconds, true), ...reserved?.parameters };
     // The gateway rounds each image's charge up separately, then reserves it once per image.
