@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "repository": "Evolink-AI/evolink-mcp",
-  "baseline": "542570cf5b7b08078cd6e94e3809131d434d7f61",
+  "baseline": "01b762a65b5e610341d7a093b25a3e4d6580441f",
   "dirty": false,
-  "source_sha256": "571fb9fb55dd907f2e8aa3c6604ef2157556b1e23fd212b89e564845480deed7",
+  "source_sha256": "04628e05e8c994136c0b5caa7a77e917ea8ebf2bea548fd558fb8c1dbd65357c",
   "files": {
     "packages/core/src/accepted-new.ts": "6e136ff28561fe1188bec8da34e6fe83b7f048074858b67071c0b97164d90d22",
     "packages/core/src/branding.ts": "534b944a1370f210a3858c1a85b1a23071aca8e26b7a3e70e4d859ba5b152ff7",
@@ -58,7 +58,7 @@
     "packages/core/src/tools/get-pricing-rules.ts": "2fb10172d60e08f342619af6b253bba4fb66153437a1095162aa51c36ec7cf9c",
     "packages/core/src/tools/get-task.ts": "2178cd138ff18c5e487883c55e3c0418feb6f08cf78250a5eeb35e5b35e1a5e5",
     "packages/core/src/tools/list-tasks.ts": "646e1434a4430feadd8b2d3767e3a610d33ac9b3ec636fdd0bff438ae057caec",
-    "packages/core/src/tools/prepare-upload.ts": "faa41d3e38b4df3656a998768f142d99d9a851df94549c133a6a346a1b767c27",
+    "packages/core/src/tools/prepare-upload.ts": "c3eb98727b6e8f1ddbecd512749f89741dda32afbc3ea20d794b0bc04d982ccf",
     "packages/core/src/tools/search-models.ts": "f3ff8829f6b33628d15e38a655dc43e937f04aac525698a2a14315a1b48f3a32",
     "packages/core/src/tools/shared.ts": "6ffaf2f9eb79888637ef7b3cd49dcbd1fa2f8478780ee75eca03e5951f8b7904",
     "packages/core/src/tools/task-billing.ts": "bf0dec37aed3fc5396d653c481b790ea63a413c23fc78e2949f8c288c53f9e12",
@@ -66,7 +66,7 @@
     "packages/core/src/tools/task-usage.ts": "ba05d054e1d60d67f6ab75cc6d9169f453c87e0e89c17a2c1be5fc429e8f9f47",
     "packages/core/src/tools/text-model.ts": "ebb6e701a05854b1796409153d40c79c122a48e13f934fa141613569f2a588b7",
     "packages/core/src/tools/upload-file.ts": "bbfb0c0c47cc0a319af66ba9c06dfa6510fc45726c346710860d484e65097542",
-    "packages/core/src/version.ts": "fde0f302ea27eb1e8b558ad863c6d89068fac584d49c68d5e52dd232fee63795"
+    "packages/core/src/version.ts": "31b838f6b9e6cc8781197ed0af34ecbfded2173d70cc27188c688c17662e6ea6"
   },
   "artifacts": {
     "core/src/accepted-new.js": "49dac42c1ebaf56781b44153407c7ab6a377b3b4e448665ddb41a459ea8adb7c",
@@ -121,6 +121,6 @@
     "core/src/tools/task-format.js": "14ba17f0b78605dff9dfb91fbdb3c93a089788c0d03779198d6129193884d019",
     "core/src/tools/task-usage.js": "3aae5d7807efc2c762bf604cf9ecfecf8f9008185bcef584e6d4243404418dc5",
     "core/src/tools/text-model.js": "5b552a3371ff803f33401e4d22094978fb580ed2f8126cc5e94ad9e25f7e42df",
-    "core/src/version.js": "7f1fc6a360c6a6f2bd21d1f13da3b98bc15d25dd616667170c285c39b120cd0e"
+    "core/src/version.js": "2918ea6df6fb81edb22421415ce9a2db940f2a3bc90fe9d643d7760ce40f37bb"
   }
 }
