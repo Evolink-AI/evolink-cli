@@ -377,6 +377,7 @@ const mutants = [
   ['audio-only-length-priced', 'src/platform/core/src/services/pricing-quote-client.js', 'mediaSeconds = undefined;', 'void mediaSeconds;'],
   ['audio-only-two-lengths', 'src/platform/core/src/services/pricing-quote-client.js', ' && !Number(pricingParameters.input_seconds ?? 0))', ')'],
   ['audio-only-repeated-length', 'src/platform/core/src/services/pricing-rules-estimate.js', "=== String(options.mediaSeconds) ? ['input_seconds'] : []", '=== String(options.mediaSeconds) ? [] : []'],
+  ['audio-only-input-seconds-alone', 'src/platform/core/src/services/pricing-rules-estimate.js', 'if (lacksInputVideo(declared, entry, effectiveInput))\n        chargeParams.input_seconds = 0;', ''],
   ['audio-only-replacement-total', 'src/media.mjs', 'pricing_quote?.total_uc !== fresh.pricing_quote?.total_uc', 'false'],
 ];
 
