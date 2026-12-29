@@ -179,6 +179,9 @@ test('an input_seconds given alone without a video never lets a price below the 
         await f.media.direct('video', accepted); assert.equal(f.prompts.splice(0).length, count, label);
       }
     }
+    const auto = { ...request(SEEDANCE, { duration: -1 }), media_seconds: 3 };
+    assert.equal((await f.media.estimate({ ...auto, pricing_parameters: { input_seconds: 3 } })).amounts.uc,
+      (await f.media.estimate(auto)).amounts.uc);
     for (const [model, change, seconds, message] of [
       ...[-1, 'three', true, [3, 4]].map(wrong => [WAN, {}, wrong, /input_seconds/]), [SEEDANCE, { duration: -1 }, 3, /must match the presence of input videos/],
     ]) {
