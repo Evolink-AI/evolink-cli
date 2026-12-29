@@ -694,6 +694,9 @@ export function calculateRulesEstimate(body, entry, input, options = {}) {
                 chargeParams.input_seconds = display(add(rat(tenths, 10n), decimal(-output)), 18);
         }
     }
+    // Without an input video the gateway bills no input seconds, whatever length the request or an earlier quote carries.
+    if (lacksInputVideo(declared, entry, effectiveInput))
+        chargeParams.input_seconds = 0;
     if ((draft || portrait) && !declared.has('duration_seconds'))
         fail('pricing_rules_unavailable', 'Missing duration pricing for this model.');
     if (params.duration_seconds !== undefined) {

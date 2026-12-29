@@ -1,7 +1,7 @@
-// Reference-to-video requests without an input video: --media-seconds is then an audio's length and is not priced as video
-// seconds. Up to 0.21.0 it was, so quotes saved by 0.21.0 meet other prices after an upgrade. The saved quotes here are the
-// files 0.21.0 itself wrote (see `source` in the fixture), the prices are what the gateway holds for these inputs, and
-// every submission is counted at a local gateway.
+// Reference-to-video requests without an input video: --media-seconds, or an input_seconds given alone, is then no video's
+// length and is not priced as video seconds. Up to 0.21.0 it was, so quotes saved by 0.21.0 meet other prices after an
+// upgrade. The saved quotes here are the files 0.21.0 itself wrote (see `source` in the fixture), the prices are what the
+// gateway holds for these inputs, and every submission is counted at a local gateway.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -22,6 +22,8 @@ const fixture = JSON.parse(readFileSync(new URL('./fixtures/audio-only-quotes-20
 const WAN = 'wan2.7-reference-video', SEEDANCE = 'seedance-2.5-reference-to-video';
 /** What the gateway holds for one input of the saved quotes, in credits. */
 const HOLD = { [WAN]: 81.6, [SEEDANCE]: 100.45 };
+/** What the saved request gave as a length, for the test names. */
+const given = saved => saved.given ? `${saved.given} alone` : 'media_seconds';
 /** A saved batch is bound to its gateway's address, so replay uses the recorded one and forwards to the local port. */
 const ORIGIN = 'http://127.0.0.1:12998';
 const ids = fixture.models.map(model => model.model_id);
@@ -39,7 +41,7 @@ function rule(id, raised) {
 /** A local gateway and a CLI home, with the quotes 0.21.0 saved for `saved`, read a minute after they were written. */
 async function setup(t, saved) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'evolink-audio-only-')), clock = Date.now;
-  if (saved) { const offset = Date.parse(fixture.recorded_at) + 60_000 - clock(); Date.now = () => clock() + offset; }
+  if (saved) { const offset = Date.parse(saved.recorded_at ?? fixture.recorded_at) + 60_000 - clock(); Date.now = () => clock() + offset; }
   const f = { prompts: [], home }, tasks = new Map();
   const accept = (id, model) => { const task = { id, model, type: 'video', status: 'pending', usage: { credits_reserved: HOLD[model] } }; tasks.set(id, task); return task; };
   if (saved?.task) accept(saved.task, saved.model);
@@ -84,7 +86,7 @@ const approved = offer => ({ confirmed: true, ...(offer.budget.increase_usd ? { 
 const inputsOf = args => args.inputs ?? [args.input];
 
 for (const saved of fixture.cases.filter(item => item.kind === 'unsent'))
-test(`a quote of 0.21.0 submits after the upgrade unless its price rose: ${saved.model}, inputs ${saved.count}`, async t => {
+test(`a quote of 0.21.0 submits after the upgrade unless its price rose: ${saved.model}, inputs ${saved.count}, ${given(saved)}`, async t => {
   const f = await setup(t, saved), { args } = saved.quotes[saved.quote];
   const { pricing_quote, ...request } = args, now = await f.media.estimate(request), old = Number(pricing_quote.total_uc);
   assert.equal(now.amounts.credits, String(HOLD[saved.model] * saved.count));
@@ -98,7 +100,7 @@ test(`a quote of 0.21.0 submits after the upgrade unless its price rose: ${saved
 });
 
 for (const saved of fixture.cases.filter(item => item.kind !== 'unsent'))
-test(`a batch 0.21.0 submitted in part finishes after the upgrade without repeating an input: ${saved.model}, ${saved.kind}`, async t => {
+test(`a batch 0.21.0 submitted in part finishes after the upgrade without repeating an input: ${saved.model}, ${saved.kind}, ${given(saved)}`, async t => {
   const f = await setup(t, saved), [, ...rest] = saved.quotes[saved.quote].args.inputs.map(input => input.prompt);
   if (saved.kind === 'partial' && saved.model === SEEDANCE) {
     // The other inputs now cost less than was approved.
@@ -157,5 +159,44 @@ test('the evolink command prices an audio length as no video, and refuses anothe
   assert.equal(over.data.error.code, 'cost_exceeds_cap'); assert.match(conflict.data.error.message, /input_seconds differs from media_seconds/);
   assert.notEqual(over.status, 0); assert.notEqual(conflict.status, 0);
   const sent = await f.run(['generate', 'video', '--quote', long.data.quote_id, '--confirm']);
+  assert.equal(sent.status, 0, JSON.stringify(sent.data)); assert.equal(f.prompts.length, 1);
+});
+
+test('an input_seconds given alone without a video never lets a price below the hold pass the budget, and a wrong one submits nothing', async t => {
+  const f = await setup(t);
+  const input = { prompt: 'The host in image 1 speaks', image_urls: ['https://files.example/still.png'], audio_urls: ['https://files.example/voice.mp3'], quality: '720p', duration: 15 };
+  for (const inputs of [[input], [input, { ...input, prompt: 'The host in image 1 hums' }]]) {
+    const count = inputs.length, request = (model, change = {}) => ({ model, ...(count === 1 ? { input: { ...input, ...change } } : { inputs: inputs.map(value => ({ ...value, ...change })) }) });
+    for (const [seconds, change] of [[1], [2], ['3.0'], [2, { video_urls: [] }]]) {
+      const args = { ...request(WAN, change), pricing_parameters: { input_seconds: seconds } }, label = JSON.stringify([count, seconds, change]);
+      const short = { ...args, max_cost_usd: 1.1 * count }, enough = { ...args, max_cost_usd: 1.2 * count };
+      assert.equal((await refusal(() => f.media.estimate(short))).code, 'cost_exceeds_cap', label);
+      assert.match((await refusal(() => f.media.direct('video', short))).message, /above max_cost_usd/, label);
+      assert.deepEqual(f.prompts, [], label);
+      for (const accepted of [enough, args]) {
+        const quote = await f.media.estimate(accepted); assert.equal(Number(quote.amounts.credits), HOLD[WAN] * count, label);
+        await f.media.generate('video', quote.quote_id, { confirmed: true }); assert.equal(f.prompts.splice(0).length, count, label);
+        await f.media.direct('video', accepted); assert.equal(f.prompts.splice(0).length, count, label);
+      }
+    }
+    const auto = { ...request(SEEDANCE, { duration: -1 }), media_seconds: 3 };
+    assert.equal((await f.media.estimate({ ...auto, pricing_parameters: { input_seconds: 3 } })).amounts.uc,
+      (await f.media.estimate(auto)).amounts.uc);
+    for (const [model, change, seconds, message] of [
+      ...[-1, 'three', true, [3, 4]].map(wrong => [WAN, {}, wrong, /input_seconds/]), [SEEDANCE, { duration: -1 }, 3, /must match the presence of input videos/],
+    ]) {
+      const args = { ...request(model, change), pricing_parameters: { input_seconds: seconds } }, label = JSON.stringify([count, model, seconds]);
+      for (const work of [() => f.media.estimate(args), () => f.media.direct('video', args)]) assert.match((await refusal(work)).message, message, label);
+      assert.deepEqual(f.prompts, [], label);
+    }
+  }
+});
+
+test('the evolink command prices an input_seconds given alone as no video, and refuses it over the budget', async t => {
+  const f = await setup(t);
+  const args = ['--model', WAN, '--input', JSON.stringify({ prompt: 'The host in image 1 speaks', image_urls: ['https://files.example/still.png'], audio_urls: ['https://files.example/voice.mp3'], quality: '720p', duration: 15 }), '--pricing-parameters', '{"input_seconds":2}'];
+  const [priced, over] = await Promise.all([args, [...args, '--max-cost-usd', '1.10']].map(each => f.run(['estimate', ...each])));
+  assert.equal(priced.data.amounts.credits, '81.6'); assert.equal(over.data.error.code, 'cost_exceeds_cap'); assert.notEqual(over.status, 0);
+  const sent = await f.run(['generate', 'video', '--quote', priced.data.quote_id, '--confirm']);
   assert.equal(sent.status, 0, JSON.stringify(sent.data)); assert.equal(f.prompts.length, 1);
 });

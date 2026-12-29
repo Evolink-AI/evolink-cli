@@ -49,7 +49,7 @@ this rule for `qwen3-tts-vd`, which has none, for an estimate short of token usa
 # Quotes saved by 0.21.0
 
 `audio-only-quotes-20261228.json` holds two public rules of 2026-12-28 and the quote files
-CLI 0.21.0 wrote for reference-to-video inputs with an audio, `--media-seconds` and no
-video, against a local gateway: not submitted, submitted in part, and with an offer for the
-remaining inputs. The tests replay them to check an upgrade with open quotes. They hold no
-real account, task or media.
+CLI 0.21.0 wrote for reference-to-video inputs with an audio, `--media-seconds` or only
+`input_seconds` in `--pricing-parameters`, and no video, against a local gateway: not
+submitted, submitted in part, and with an offer for the remaining inputs. The tests replay
+them to check an upgrade with open quotes. They hold no real account, task or media.
