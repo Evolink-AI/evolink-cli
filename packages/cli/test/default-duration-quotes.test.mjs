@@ -29,8 +29,8 @@ const rows = ids.map(id => ({ model_id: id, aliases: [], display_name: id, capab
 /** A local gateway and a CLI home, with the quotes 0.22.0 saved for `saved`, read a minute after they were written. */
 async function setup(t, saved) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'evolink-default-duration-')), clock = Date.now;
-  if (saved) { const offset = Date.parse(fixture.recorded_at) + 60_000 - clock(); Date.now = () => clock() + offset; }
-  const f = { bodies: [] }, tasks = new Map();
+  if (saved) { const offset = Date.parse(saved.recorded_at ?? fixture.recorded_at) + 60_000 - clock(); Date.now = () => clock() + offset; }
+  const f = { bodies: [], prices: 200, models: fixture.models }, tasks = new Map();
   const accept = (id, model) => { const task = { id, model, type: 'video', status: 'pending', usage: { credits_reserved: 1 } }; tasks.set(id, task); return task; };
   if (saved?.task) accept(saved.task, saved.model);
   const server = http.createServer(async (req, res) => {
@@ -42,8 +42,9 @@ async function setup(t, saved) {
     if (pathname === '/v1/catalog/health') return send(200, { models: ids.map(id => ({ model_id: id, status: 'available' })) });
     if (pathname === '/v1/models') return send(200, { data: ids.map(id => ({ id })) });
     if (pathname.endsWith('/pricing-rules')) {
+      if (f.prices !== 200) return send(f.prices, {});
       const id = pathname.split('/')[4];
-      return send(200, id ? { meta, model: fixture.models.find(model => model.model_id === id) } : { meta, models: fixture.models });
+      return send(200, id ? { meta, model: f.models.find(model => model.model_id === id) } : { meta, models: f.models });
     }
     if (pathname === '/v1/credits') return send(200, { success: true, data: { user: { remaining_credits: 1_000_000 }, token: { unlimited_credits: true } } });
     if (pathname === '/v1/videos/generations') { f.bodies.push(body); return send(200, accept(`task-new-${f.bodies.length}`, body.model)); }
@@ -83,6 +84,18 @@ test(`a quote of 0.22.0 for other seconds sends nothing after the upgrade: ${sav
   assert.equal(Number((await f.media.estimate(request)).amounts.credits), Number((FIVE[saved.model] * (args.inputs?.length ?? 1)).toFixed(4)));
 });
 
+for (const saved of fixture.same_price)
+test(`a quote of 0.22.0 at the price that is held submits as approved, and not once it costs more or expired: ${saved.model}, ${saved.kind}`, async t => {
+  const { args } = saved.quotes[saved.quote], inputs = args.inputs ?? [args.input], generate = f => f.media.generate('video', saved.quote, { confirmed: true });
+  const risen = await setup(t, saved); risen.models = structuredClone(fixture.models);
+  for (const { components } of risen.models) for (const { rate } of components) for (const unit of Object.keys(rate)) rate[unit] = String(Number((Number(rate[unit]) * 2).toFixed(8)));
+  assert.equal((await refusal(() => generate(risen))).code, 'price_changed'); assert.deepEqual(risen.bodies, []);
+  const late = await setup(t, { ...saved, recorded_at: new Date(Date.parse(saved.recorded_at) + 86_400_000).toISOString() });
+  assert.equal((await refusal(() => generate(late))).code, 'quote_expired'); assert.deepEqual(late.bodies, []);
+  const f = await setup(t, saved); await generate(f);
+  assert.deepEqual(f.bodies.sort((a, b) => a.prompt < b.prompt ? -1 : 1), inputs.map(input => ({ ...input, model: saved.model })));
+});
+
 test('an omitted duration is quoted and capped at 5 seconds, other expected seconds are refused, and the request stays as given', async t => {
   const f = await setup(t);
   for (const model of ids) for (const count of [1, 2]) {
@@ -108,6 +121,25 @@ test('an omitted duration is quoted and capped at 5 seconds, other expected seco
   }
 });
 
+test('when no price can be read, generating without an estimate still refuses expected seconds the model would not run at', async t => {
+  const f = await setup(t); f.prices = 503;
+  for (const model of ids) for (const count of [1, 2]) {
+    const one = n => ({ prompt: `The host in video 1 waves, take ${n}`, video_urls: ['https://files.example/clip.mp4'], quality: '720p' }), label = `${model} ${count}`;
+    const request = { model, media_seconds: 3, ...(count === 1 ? { input: one(1) } : { inputs: [one(1), one(2)] }) }, inputs = request.inputs ?? [request.input];
+    const direct = (output_seconds, extra) => { resetPricingRulesCacheForTests(); return f.media.direct('video', { ...request, ...(output_seconds ? { pricing_parameters: { output_seconds } } : {}), ...extra }); };
+    // The documentation of Wan 2.6 names no default, so even 5 cannot be checked there.
+    const known = model !== 'wan2.6-reference-video';
+    for (const seconds of known ? [2, '3'] : [2, '3', 5]) assert.match((await refusal(() => direct(seconds))).message, known ? /This model defaults to 5 seconds\. Remove pricing_parameters\.output_seconds or set input\.duration to a supported value, then try again/
+      : /The default duration of this model could not be read, so pricing_parameters\.output_seconds could not be checked\. Remove pricing_parameters\.output_seconds or set input\.duration to a supported value, then try again/, `${label} ${seconds}`);
+    assert.match((await refusal(() => direct(undefined, { max_cost_usd: 1000 }))).message, /max_cost_usd cannot be checked/, label);
+    assert.deepEqual(f.bodies, [], label);
+    for (const seconds of known ? [undefined, 5] : [undefined]) {
+      await direct(seconds);
+      assert.deepEqual(f.bodies.splice(0).sort((a, b) => a.prompt < b.prompt ? -1 : 1), inputs.map(input => ({ ...input, model })), label);
+    }
+  }
+});
+
 test('the evolink command says how to correct expected seconds', async t => {
   const f = await setup(t), [model] = ids;
   const args = ['estimate', '--model', model, '--input', JSON.stringify({ prompt: 'The host in video 1 waves', video_urls: ['https://files.example/clip.mp4'], quality: '720p' }), '--media-seconds', '3'];
@@ -115,4 +147,7 @@ test('the evolink command says how to correct expected seconds', async t => {
   assert.notEqual(refused.status, 0); assert.match(JSON.stringify(refused.data), refusalText);
   const quoted = await f.run(args);
   assert.equal(quoted.status, 0, JSON.stringify(quoted.data)); assert.equal(Number(quoted.data.amounts.credits), FIVE[model]); assert.deepEqual(f.bodies, []);
+  f.prices = 503;
+  const unpriced = await f.run(['generate', 'video', ...args.slice(1), '--pricing-parameters', '{"output_seconds":3}', '--skip-estimate']);
+  assert.notEqual(unpriced.status, 0); assert.match(JSON.stringify(unpriced.data), refusalText); assert.deepEqual(f.bodies, []);
 });

@@ -247,8 +247,27 @@ export function automaticSeedance(model, duration) {
 export function lacksInputVideo(declared, entry, input) {
     return declared.has('input_seconds') && !!entry.spec?.params.video_urls && !(Array.isArray(input.video_urls) && input.video_urls.length);
 }
-/** Map only declared billing parameters. Prompts and asset URLs stay in generation input. */
-export function prepareQuoteParameters(rule, entry, input, pricingParameters = {}, mediaSeconds, allowMissingUsage = false) {
+const KEEP_ONE_LENGTH = 'Remove pricing_parameters.output_seconds or set input.duration to a supported value';
+/**
+ * skip_estimate submits without prepareQuoteParameters when no price can be read, so expected seconds for an omitted
+ * duration are checked here against the documented default. Where only the price rules name a default, they cannot be
+ * checked and are refused. A default of 0, -1 or "auto" is not a length and refuses nothing. index names a batch item.
+ */
+export function checkExpectedSeconds(entry, input, pricingParameters = {}, index) {
+    const duration = entry.spec?.params.duration, seconds = pricingParameters.output_seconds;
+    if (!duration || input.duration !== undefined || seconds === undefined)
+        return;
+    if (duration.default !== undefined && (!(Number(duration.default) > 0) || String(duration.default) === String(seconds)))
+        return;
+    const error = new QuoteError('conflicting_quote_parameter', `${duration.default !== undefined ? `This model defaults to ${duration.default} seconds.`
+        : 'The default duration of this model could not be read, so pricing_parameters.output_seconds could not be checked.'} ${KEEP_ONE_LENGTH}, then try again.`, 'output_seconds');
+    throw index === undefined ? error : quoteErrorAt(error, index);
+}
+/**
+ * Map only declared billing parameters. Prompts and asset URLs stay in generation input. defaultLength false leaves an
+ * omitted duration as 1.20.0 did: only explicitPricingParameters asks for that.
+ */
+export function prepareQuoteParameters(rule, entry, input, pricingParameters = {}, mediaSeconds, allowMissingUsage = false, defaultLength = true) {
     const declared = new Map((rule.parameters ?? []).map(p => [p.name, p]));
     for (const name of Object.keys(pricingParameters))
         if (!declared.has(name)) {
@@ -341,13 +360,13 @@ export function prepareQuoteParameters(rule, entry, input, pricingParameters = {
             fill(asRule(generationNames.map(key => documented(key)?.default).find(v => v !== undefined) ?? p.default), 'service');
         }
         // The gateway fills an omitted duration with the model's default, so expected seconds never replace it.
-        const omitted = name === 'output_seconds' && value === undefined ? documented('duration') : undefined;
+        const omitted = defaultLength && name === 'output_seconds' && value === undefined ? documented('duration') : undefined;
         const defaultSeconds = omitted && Number(omitted.default ?? p.default) > 0 ? omitted.default ?? p.default : undefined;
         fill(defaultSeconds, 'service');
         if (pricingParameters[name] !== undefined) {
             if (value !== undefined && String(value) !== String(pricingParameters[name])) {
                 fail('conflicting_quote_parameter', defaultSeconds !== undefined
-                    ? `This model defaults to ${defaultSeconds} seconds. Remove pricing_parameters.${name} or set input.duration to a supported value, then estimate again.`
+                    ? `This model defaults to ${defaultSeconds} seconds. ${KEEP_ONE_LENGTH}, then estimate again.`
                     : `Pricing parameter ${name} differs from the generation input.`, name);
             }
             // Repeating a generation value or default keeps where it came from; only a value nothing else gave is the caller's.

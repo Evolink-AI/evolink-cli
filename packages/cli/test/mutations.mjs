@@ -381,6 +381,9 @@ const mutants = [
   ['audio-only-replacement-total', 'src/media.mjs', 'pricing_quote?.total_uc !== fresh.pricing_quote?.total_uc', 'false'],
   ['default-duration-expected-seconds', 'src/platform/core/src/services/pricing-quote-client.js', "fill(defaultSeconds, 'service');", ''],
   ['default-duration-rule-default', 'src/platform/core/src/services/pricing-quote-client.js', 'Number(omitted.default ?? p.default) > 0', 'Number(omitted.default) > 0'],
+  ['default-duration-unpriced-one', 'src/platform/core/src/tools/generate.js', 'checkExpectedSeconds(entry, effectiveInput, args.pricing_parameters);', ''],
+  ['default-duration-unpriced-batch', 'src/platform/core/src/tools/generate.js', 'checked.forEach((item, index) => checkExpectedSeconds(entry, item.effectiveInput, args.pricing_parameters, index));', ''],
+  ['default-duration-saved-quote', 'src/platform/core/src/services/pricing-rules-estimate.js', 'resolved = resolve(false);', 'resolved = resolve(true);'],
 ];
 
 // Mutants of the update, login, local-wait and quote-refresh changes run only the test that covers them, which keeps the CI matrix fast.

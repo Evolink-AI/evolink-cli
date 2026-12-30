@@ -7,7 +7,7 @@ import { BATCH_REQUEST_ID_MAX, BATCH_SUBMIT_CONCURRENCY, MAX_BATCH_ITEMS, batchT
 import { ambiguousModels, aliasResolution, resolveModel, suggestModels } from '../services/model-catalog.js';
 import { formatIssues, validateInput } from '../services/param-validator.js';
 import { formatEstimateRange } from '../services/pricing-client.js';
-import { ApprovedAccountQuote, QuoteParameters, QuoteError, quoteErrorAt, quoteErrorFields } from '../services/pricing-quote-client.js';
+import { ApprovedAccountQuote, QuoteParameters, QuoteError, checkExpectedSeconds, quoteErrorAt, quoteErrorFields } from '../services/pricing-quote-client.js';
 import { ApprovedRulesEstimate, approvalExpired, REFERENCE_BUDGET_FACTOR, accountFallbackNote, accountPricingStatus, accountRulesAccess, amountsForUC, calculateRulesEstimate, createRulesEstimate, checkRulesApproval, readPricingRulesFor, referenceAllowance, referenceBudgetExceeded, rulesBudgetExceeded, remainingNoticeBudget, videoHoldNotice } from '../services/pricing-rules-estimate.js';
 import { PricingRulesError } from '../services/pricing-rules-client.js';
 import { isOmniTokenModel } from '../services/omni-tokens.js';
@@ -342,6 +342,7 @@ async function generateMedia(config, kind, args, extra, viaWorkflow = false) {
             skipped = skip && !extra.signal.aborted ? unpriced(error) : undefined;
             if (!skipped)
                 throw error;
+            checkExpectedSeconds(entry, effectiveInput, args.pricing_parameters);
         }
         if (args.pricing_quote && rulesEstimate) {
             try {
@@ -627,6 +628,7 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
                 batchSkipped = skipEstimate && !extra.signal.aborted ? unpriced(error) : undefined;
                 if (!batchSkipped)
                     throw error;
+                checked.forEach((item, index) => checkExpectedSeconds(entry, item.effectiveInput, args.pricing_parameters, index));
             }
         }
         const priced = rules ? checked.map((item, index) => {
@@ -637,6 +639,7 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
                 itemSkipped[index] = skipEstimate ? unpriced(error) : undefined;
                 if (!itemSkipped[index])
                     throw error instanceof QuoteError ? quoteErrorAt(error, index) : error;
+                checkExpectedSeconds(entry, item.effectiveInput, args.pricing_parameters, index);
                 return undefined;
             }
         }) : [];
