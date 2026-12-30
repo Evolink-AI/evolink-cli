@@ -111,8 +111,17 @@ export const isUsageParameter = (model, name) => measured.test(name) || derivedU
 // Bounds are gateway precharge limits, independent of catalog defaults.
 const multiVideoLimits = new Map([
     ['kling-v4-reference-to-video', 30], ['kling-v4-flash-reference-to-video', 20],
-    ['pixverse-v7-reference-to-video', 30], ['muse-video-2-video-edit', 34],
+    ['pixverse-v7-reference-to-video', 30], ['muse-video-2-video-edit', 34], ['magi-2.5-reference-to-video', 30],
 ]);
+// GroAPI service.Magi25InputSeconds: each clip is 2–30 seconds; the lengths are added up, then rounded to the millisecond, 30 at most.
+const toMilliseconds = (seconds) => Math.round(seconds * 1000) / 1000;
+function magi25Seconds(clips) {
+    const total = toMilliseconds(clips.reduce((a, b) => a + b, 0));
+    if (!clips.every(seconds => seconds >= 2 && seconds <= 30) || total > 30) {
+        fail('invalid_quote_parameter', 'MAGI-2.5 requires 2 to 30 seconds per reference video and at most 30 seconds in total.', 'input_seconds');
+    }
+    return total;
+}
 // Use the canonical route, not a documentation alias. Standard 2.5/2.6 accept up to ten clips.
 export function seedanceVideoPolicy(model) {
     if (/^seedance-2\.0-(?:(?:fast|mini)-)?reference-to-video$/.test(model)) {
@@ -196,6 +205,13 @@ function videoSeconds(model, input, declared, pricing, media) {
             if (seconds > cap)
                 return { pricing: { ...pricing, input_seconds: cap }, media: undefined };
         }
+        if (model === 'magi-2.5-reference-to-video' && Array.isArray(input.video_urls) && input.video_urls.length === 1 && (media !== undefined || clips !== undefined)) {
+            // Both values are checked as given: rounding must not turn 1.9999 or 30.0001 into an allowed length.
+            const [seconds, repeated = seconds] = [media, clips].filter(value => value !== undefined).map(value => magi25Seconds([Number(value)]));
+            if (repeated !== seconds)
+                fail('conflicting_quote_parameter', 'input_seconds differs from media_seconds.', 'input_seconds');
+            return { pricing: { ...pricing, input_seconds: seconds }, media: undefined };
+        }
         if ((model === 'muse-video-2-video-edit' || model === 'muse-video-2-video-extend') && (media !== undefined || clips !== undefined)) {
             if (media !== undefined && clips !== undefined && Number(clips) !== media) {
                 fail('conflicting_quote_parameter', 'input_seconds differs from media_seconds.', 'input_seconds');
@@ -211,7 +227,7 @@ function videoSeconds(model, input, declared, pricing, media) {
     if (!declared.has('input_seconds'))
         fail('pricing_rules_unavailable', 'Refresh pricing to include all video clips.', 'input_seconds');
     const count = input.video_urls.length;
-    if (count > 5)
+    if (count > 5 && model !== 'magi-2.5-reference-to-video')
         fail('invalid_quote_parameter', 'Provide at most five clips.', 'video_urls');
     if (clips === undefined)
         return { pricing: { ...pricing, input_seconds: limit }, media: undefined };
@@ -220,6 +236,8 @@ function videoSeconds(model, input, declared, pricing, media) {
     }
     if (media !== undefined)
         fail('conflicting_quote_parameter', 'Use the clip lengths without media_seconds.', 'media_seconds');
+    if (model === 'magi-2.5-reference-to-video')
+        return { pricing: { ...pricing, input_seconds: magi25Seconds(clips) }, media: undefined };
     const sum = clips.reduce((a, b) => a + b, 0);
     const muse = model === 'muse-video-2-video-edit';
     if (muse && (clips.some(s => s < 4) || sum > 30 + 1e-9))

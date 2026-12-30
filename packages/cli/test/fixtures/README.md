@@ -53,3 +53,8 @@ CLI 0.21.0 wrote for reference-to-video inputs with an audio, `--media-seconds` 
 `input_seconds` in `--pricing-parameters`, and no video, against a local gateway: not
 submitted, submitted in part, and with an offer for the remaining inputs. The tests replay
 them to check an upgrade with open quotes. They hold no real account, task or media.
+
+# MAGI-2.5
+
+`pricing-rules-magi-25-20261230.json` is the MCP repository's file of the same name: the
+anonymous full rules of the three MAGI-2.5 video models, read on 2026-12-30.
