@@ -340,9 +340,15 @@ export function prepareQuoteParameters(rule, entry, input, pricingParameters = {
             && generationNames.some(key => documented(key) !== undefined)) {
             fill(asRule(generationNames.map(key => documented(key)?.default).find(v => v !== undefined) ?? p.default), 'service');
         }
+        // The gateway fills an omitted duration with the model's default, so expected seconds never replace it.
+        const omitted = name === 'output_seconds' && value === undefined ? documented('duration') : undefined;
+        const defaultSeconds = omitted && Number(omitted.default ?? p.default) > 0 ? omitted.default ?? p.default : undefined;
+        fill(defaultSeconds, 'service');
         if (pricingParameters[name] !== undefined) {
             if (value !== undefined && String(value) !== String(pricingParameters[name])) {
-                fail('conflicting_quote_parameter', `Pricing parameter ${name} differs from the generation input.`, name);
+                fail('conflicting_quote_parameter', defaultSeconds !== undefined
+                    ? `This model defaults to ${defaultSeconds} seconds. Remove pricing_parameters.${name} or set input.duration to a supported value, then estimate again.`
+                    : `Pricing parameter ${name} differs from the generation input.`, name);
             }
             // Repeating a generation value or default keeps where it came from; only a value nothing else gave is the caller's.
             if (value === undefined)

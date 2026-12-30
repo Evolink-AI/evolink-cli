@@ -53,3 +53,11 @@ CLI 0.21.0 wrote for reference-to-video inputs with an audio, `--media-seconds` 
 `input_seconds` in `--pricing-parameters`, and no video, against a local gateway: not
 submitted, submitted in part, and with an offer for the remaining inputs. The tests replay
 them to check an upgrade with open quotes. They hold no real account, task or media.
+
+# Quotes saved by 0.22.0
+
+`default-duration-quotes-20261230.json` holds two public rules of 2026-12-30 and the quote
+files CLI 0.22.0 wrote for reference-to-video inputs without a duration, with only
+`output_seconds` in `--pricing-parameters`, against a local gateway: not submitted, and
+submitted in part. The tests replay them to check an upgrade with open quotes. They hold no
+real account, task or media.

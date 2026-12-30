@@ -1,0 +1,118 @@
+// Reference-to-video requests that leave duration out: the model makes its default 5 seconds and the gateway holds that
+// price. Up to 0.22.0 an output_seconds in --pricing-parameters was priced instead, and never sent. The saved quotes here
+// are the files 0.22.0 itself wrote (see `source` in the fixture), and every submission is counted at a local gateway.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import * as fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Api } from '../src/api.mjs';
+import { Credentials } from '../src/auth.mjs';
+import { Media } from '../src/media.mjs';
+import { State } from '../src/state.mjs';
+import { resetPricingRulesCacheForTests } from '../src/platform/core/src/services/pricing-rules-client.js';
+import { resetCatalogCacheForTests } from '../src/platform/core/src/services/catalog-client.js';
+
+const fixture = JSON.parse(readFileSync(new URL('./fixtures/default-duration-quotes-20261230.json', import.meta.url)));
+const refusalText = /This model defaults to 5 seconds\. Remove pricing_parameters\.output_seconds or set input\.duration to a supported value/;
+/** The price of one saved input at 5 seconds, in credits. */
+const FIVE = { 'happywan-1.0-prime-reference-video': 58.2624, 'wan2.6-reference-video': 38.08 };
+/** A saved batch is bound to its gateway's address, so replay uses the recorded one and forwards to the local port. */
+const ORIGIN = 'http://127.0.0.1:12998';
+const ids = fixture.models.map(model => model.model_id);
+const rows = ids.map(id => ({ model_id: id, aliases: [], display_name: id, capabilities: ['video'], protocols: ['evolink-video-generations'], lifecycle: 'active' }));
+
+/** A local gateway and a CLI home, with the quotes 0.22.0 saved for `saved`, read a minute after they were written. */
+async function setup(t, saved) {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'evolink-default-duration-')), clock = Date.now;
+  if (saved) { const offset = Date.parse(fixture.recorded_at) + 60_000 - clock(); Date.now = () => clock() + offset; }
+  const f = { bodies: [] }, tasks = new Map();
+  const accept = (id, model) => { const task = { id, model, type: 'video', status: 'pending', usage: { credits_reserved: 1 } }; tasks.set(id, task); return task; };
+  if (saved?.task) accept(saved.task, saved.model);
+  const server = http.createServer(async (req, res) => {
+    const chunks = []; for await (const chunk of req) chunks.push(chunk);
+    const { pathname } = new URL(req.url, f.origin), body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : undefined;
+    const send = (status, value) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
+    const meta = { ...fixture.meta, fresh_until: new Date(Date.now() + 300_000).toISOString() };
+    if (pathname === '/v1/catalog/models') return send(200, { models: rows });
+    if (pathname === '/v1/catalog/health') return send(200, { models: ids.map(id => ({ model_id: id, status: 'available' })) });
+    if (pathname === '/v1/models') return send(200, { data: ids.map(id => ({ id })) });
+    if (pathname.endsWith('/pricing-rules')) {
+      const id = pathname.split('/')[4];
+      return send(200, id ? { meta, model: fixture.models.find(model => model.model_id === id) } : { meta, models: fixture.models });
+    }
+    if (pathname === '/v1/credits') return send(200, { success: true, data: { user: { remaining_credits: 1_000_000 }, token: { unlimited_credits: true } } });
+    if (pathname === '/v1/videos/generations') { f.bodies.push(body); return send(200, accept(`task-new-${f.bodies.length}`, body.model)); }
+    if (pathname === '/v1/tasks/batch') return send(200, { data: body.task_ids.flatMap(id => tasks.has(id) ? [tasks.get(id)] : []) });
+    send(404, {});
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  f.origin = `http://127.0.0.1:${server.address().port}`;
+  const endpoint = new URL(`${f.origin}/mcp`), recorded = new URL(`${ORIGIN}/mcp`), state = new State(home);
+  for (const [id, quote] of Object.entries(saved?.quotes ?? {})) await state.write('quotes', id, quote);
+  const client = new Api(new Credentials({ state, server: recorded, token: 'fixture-cli-token' }), { fetchFn: (url, init) => fetch(String(url).replace(ORIGIN, f.origin), init) });
+  f.media = new Media({ client, state, server: recorded, now: () => Date.now() });
+  f.run = async args => {
+    const bin = process.env.EVOLINK_CLI_TEST_BIN ?? fileURLToPath(new URL('../bin/evolink.mjs', import.meta.url));
+    const child = spawn(process.execPath, [bin, ...args, '--server', endpoint.href, '--token-stdin', '--json'], {
+      env: { ...process.env, EVOLINK_CLI_HOME: home, EVOLINK_CLI_UPDATE_CHECK: '0', EVOLINK_API_KEY: '' }, stdio: ['pipe', 'pipe', 'pipe'] });
+    child.stdin.end('fixture-cli-token\n');
+    let output = '', stderr = ''; child.stdout.on('data', data => output += data); child.stderr.on('data', data => stderr += data);
+    const status = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve); });
+    assert.ok(output.trim(), stderr); return { status, data: JSON.parse(output) };
+  };
+  t.after(async () => { Date.now = clock; server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await fs.rm(home, { recursive: true, force: true }); });
+  resetPricingRulesCacheForTests(); resetCatalogCacheForTests();
+  return f;
+}
+const refusal = async work => { try { await work(); } catch (error) { return error; } assert.fail('Expected a refusal'); };
+
+for (const saved of fixture.cases)
+test(`a quote of 0.22.0 for other seconds sends nothing after the upgrade: ${saved.model}, ${saved.kind}`, async t => {
+  const f = await setup(t, saved), { args } = saved.quotes[saved.quote];
+  const error = await refusal(() => saved.kind === 'partial' ? f.media.resume(saved.quote) : f.media.generate('video', saved.quote, { confirmed: true }));
+  assert.equal(error.details.error.code, 'conflicting_quote_parameter'); assert.match(error.message, refusalText); assert.deepEqual(f.bodies, []);
+  // One input already has its task: the user is sent to look before generating again.
+  if (saved.kind === 'partial') assert.match(error.message, /evolink tasks list/);
+  // Without the expected seconds, the same inputs get a new quote at the price that is held.
+  const { pricing_quote, pricing_parameters, ...request } = args;
+  assert.equal(Number((await f.media.estimate(request)).amounts.credits), Number((FIVE[saved.model] * (args.inputs?.length ?? 1)).toFixed(4)));
+});
+
+test('an omitted duration is quoted and capped at 5 seconds, other expected seconds are refused, and the request stays as given', async t => {
+  const f = await setup(t);
+  for (const model of ids) for (const count of [1, 2]) {
+    const one = n => ({ prompt: `The host in video 1 waves, take ${n}`, video_urls: ['https://files.example/clip.mp4'], quality: '720p' });
+    const request = { model, media_seconds: 3, ...(count === 1 ? { input: one(1) } : { inputs: [one(1), one(2)] }) }, inputs = request.inputs ?? [request.input];
+    const label = `${model} ${count}`, total = Number((FIVE[model] * count).toFixed(4)), usd = total / 68;
+    for (const seconds of [3, '3', 0, 10]) {
+      const expected = { ...request, pricing_parameters: { output_seconds: seconds } };
+      for (const error of [await refusal(() => f.media.estimate(expected)), await refusal(() => f.media.direct('video', expected)),
+        await refusal(() => f.media.direct('video', { ...expected, max_cost_usd: 1000 }))]) assert.match(error.message, refusalText, `${label} ${seconds}`);
+    }
+    // A cap between the price of 3 seconds and what is held.
+    const capped = { ...request, max_cost_usd: Math.floor(usd * 100 - 1) / 100 };
+    assert.equal((await refusal(() => f.media.estimate(capped))).code, 'cost_exceeds_cap', label);
+    assert.match((await refusal(() => f.media.direct('video', capped))).message, /above max_cost_usd/, label);
+    assert.deepEqual(f.bodies, [], label);
+    const quotes = [];
+    for (const given of [request, { ...request, pricing_parameters: { output_seconds: 5 } },
+      { ...request, ...(request.inputs ? { inputs: inputs.map(input => ({ ...input, duration: 5 })) } : { input: { ...request.input, duration: 5 } }) }]) quotes.push(await f.media.estimate(given));
+    assert.deepEqual(quotes.map(quote => Number(quote.amounts.credits)), [total, total, total], label);
+    await f.media.generate('video', quotes[0].quote_id, { confirmed: true });
+    assert.deepEqual(f.bodies.splice(0).sort((a, b) => a.prompt < b.prompt ? -1 : 1), inputs.map(input => ({ ...input, model })), label);
+  }
+});
+
+test('the evolink command says how to correct expected seconds', async t => {
+  const f = await setup(t), [model] = ids;
+  const args = ['estimate', '--model', model, '--input', JSON.stringify({ prompt: 'The host in video 1 waves', video_urls: ['https://files.example/clip.mp4'], quality: '720p' }), '--media-seconds', '3'];
+  const refused = await f.run([...args, '--pricing-parameters', '{"output_seconds":3}']);
+  assert.notEqual(refused.status, 0); assert.match(JSON.stringify(refused.data), refusalText);
+  const quoted = await f.run(args);
+  assert.equal(quoted.status, 0, JSON.stringify(quoted.data)); assert.equal(Number(quoted.data.amounts.credits), FIVE[model]); assert.deepEqual(f.bodies, []);
+});

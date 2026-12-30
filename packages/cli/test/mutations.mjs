@@ -379,6 +379,8 @@ const mutants = [
   ['audio-only-repeated-length', 'src/platform/core/src/services/pricing-rules-estimate.js', "=== String(options.mediaSeconds) ? ['input_seconds'] : []", '=== String(options.mediaSeconds) ? [] : []'],
   ['audio-only-input-seconds-alone', 'src/platform/core/src/services/pricing-rules-estimate.js', 'if (lacksInputVideo(declared, entry, effectiveInput))\n        chargeParams.input_seconds = 0;', ''],
   ['audio-only-replacement-total', 'src/media.mjs', 'pricing_quote?.total_uc !== fresh.pricing_quote?.total_uc', 'false'],
+  ['default-duration-expected-seconds', 'src/platform/core/src/services/pricing-quote-client.js', "fill(defaultSeconds, 'service');", ''],
+  ['default-duration-rule-default', 'src/platform/core/src/services/pricing-quote-client.js', 'Number(omitted.default ?? p.default) > 0', 'Number(omitted.default) > 0'],
 ];
 
 // Mutants of the update, login, local-wait and quote-refresh changes run only the test that covers them, which keeps the CI matrix fast.
@@ -565,6 +567,7 @@ for (const [name, file, before, after] of selected) {
       : name.startsWith('entry-') ? ['entry-source.test.mjs']
       : name.startsWith('account-pricing-') ? ['account-pricing.test.mjs']
       : name.startsWith('audio-only-') ? ['audio-only-quotes.test.mjs']
+      : name.startsWith('default-duration-') ? ['default-duration-quotes.test.mjs']
       : ['media.test.mjs', 'auth.test.mjs', 'acceptance.test.mjs', 'readiness.test.mjs', 'setup.test.mjs', 'skills.test.mjs'];
     const tests = files.map(n => path.join(home, 'test', n));
     const selection = PATTERNS[name] ? [`--test-name-pattern=${PATTERNS[name]}`] : [];
