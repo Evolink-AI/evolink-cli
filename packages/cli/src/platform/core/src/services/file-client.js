@@ -104,6 +104,7 @@ export async function fileStreamUploadFrom(source, size, mime, originalName, opt
         for await (const chunk of source) {
             yield Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         }
+        options.onWholeFile?.();
         yield suffix;
     }
     const headers = requestHeaders(options.tool ?? 'upload_file', options.auth);

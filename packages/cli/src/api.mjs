@@ -99,7 +99,9 @@ export class Api {
     const access = await this.credentials.access();
     try { return await this.platform.upload(source, size, mime, name, this.context(access, 'upload_file'), uploadPath, uploadId); }
     catch (error) { throw new CliError(this.signal?.aborted ? 'interrupted' : error.info?.category || 'upload_unknown',
-      safeMessage(error.info?.message || 'The upload did not return a verified file result.'), undefined, this.signal?.aborted ? 130 : 1); }
+      safeMessage(error.info?.message || 'The upload did not return a verified file result.'),
+      // A full account is a clear answer: nothing was stored, so there is no result to look for.
+      error.info?.code === 'file_limit_reached' ? { state: 'not_stored', next_step: error.info.next_step } : undefined, this.signal?.aborted ? 130 : 1); }
   }
   async uploadReceipt(id) {
     const access = await this.credentials.access();

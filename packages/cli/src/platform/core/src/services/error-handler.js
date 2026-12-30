@@ -297,13 +297,26 @@ export function runGrantAdmissionRejected(status, code) {
     return (status === 401 && code === 'run_grant_invalid') ||
         (status === 403 && (code === 'run_grant_route_not_allowed' || code === 'run_grant_exhausted'));
 }
+/** Our own code for an upload that files-api refused because the account already stores as many files as it may. */
+export const FILE_LIMIT_CODE = 'file_limit_reached';
+/**
+ * "5000 of 5000" when files-api refused an upload because the account is full. It answers HTTP 403 with its code 40003
+ * for that, but also when it could not read the count, so its sentence decides; only the two numbers are taken from it.
+ */
+function filesInUse(status, error) {
+    if (status !== 403 || error.code !== 40003 || typeof error.message !== 'string')
+        return undefined;
+    const count = /^quota exceeded: used (\d{1,9})\/(\d{1,9})$/.exec(error.message);
+    return count ? `${count[1]} of ${count[2]}` : undefined;
+}
 /** Classifies one non-2xx gateway or files-api response. */
 export function classifyGatewayError(status, body, retryAfterMs, headerRequestId) {
     const error = envelope(body);
     const rawCode = text(error.code)?.toLowerCase();
     const knownCodes = new Set(['wallet_cooldown', ...ACCOUNT_CODES, ...KEY_QUOTA_CODES, ...KEY_DAILY_CODES, ...CONTENT_CODES, ...UNAVAILABLE_CODES, ...CONNECTION_ENDED_CODES, ...SERVICE_CODES,
         'mcp_paused', 'mcp_key_expired', 'mcp_channel_disabled', 'key_disabled', 'key_expired', 'key_model_not_allowed', 'billing_key_changed', 'idempotency_conflict', 'paid_outcome_unknown', 'agent_session_unavailable', 'mcp_connection_create_failed', 'mcp_token_invalid', 'user_disabled', 'invalid_workflow', 'upload_token_rate_limited', 'upload_token_unavailable', 'service_unavailable', 'invalid_token', 'internal_error', 'invalid_parameters', 'invalid_parameter', 'invalid_media_url', 'invalid_request', 'unsupported_parameters', 'estimate_unsupported', 'pricing_policy_not_found', 'pricing_unavailable', 'model_access_denied', 'ip_restricted']);
-    const code = rawCode && (knownCodes.has(rawCode) || runGrantAdmissionRejected(status, rawCode)) ? rawCode : undefined;
+    const files = filesInUse(status, error);
+    const code = files ? FILE_LIMIT_CODE : rawCode && (knownCodes.has(rawCode) || runGrantAdmissionRejected(status, rawCode)) ? rawCode : undefined;
     const mode = currentCredentialMode();
     const mcpScope = text(error.limit_scope)?.toLowerCase() === 'mcp';
     const category = categorize(status, code ?? '', mode, mcpScope || mode === 'signed_in');
@@ -342,6 +355,9 @@ export function classifyGatewayError(status, body, retryAfterMs, headerRequestId
         message = 'This operation is outside the authorization for this hosted run.';
     if (code === 'run_grant_exhausted')
         message = 'This hosted run has reached its approved spending cap.';
+    // What to do is part of the message: a one-time upload address and the CLI show the message only.
+    if (files)
+        message = `This EvoLink account has reached its file limit (${files} files), so the file was not stored. Room frees up as files expire, 72 hours after upload. To get more room sooner, contact EvoLink support.`;
     const details = {};
     for (const field of DETAIL_FIELDS) {
         const value = error[field];
@@ -408,7 +424,8 @@ export function classifyGatewayError(status, body, retryAfterMs, headerRequestId
     info.next_step = code === 'invalid_workflow'
         ? 'Pass the run_id of the current workflow run and one of its generation steps for this kind of media (get_media_workflow lists them). The same submission without the workflow binding is an ordinary generation.'
         : runGrantAdmissionRejected(status, code) ? 'Look up the original hosted run and follow its available next actions.'
-            : nextStep(category, info, mode);
+            : files ? 'Tell the user the reason, and do not upload again until there is room. A file that already has a public link needs no upload: use the link as the input.'
+                : nextStep(category, info, mode);
     return info;
 }
 /**
