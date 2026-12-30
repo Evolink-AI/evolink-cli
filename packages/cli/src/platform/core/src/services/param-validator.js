@@ -4,6 +4,51 @@
 const BLOCKED_PARAMS = {
     callback_url: 'callbacks are not available through MCP; use get_task to wait for the result',
 };
+/**
+ * MAGI-2.5 (GroAPI controller/unified_videos_magi25.go at 805621d4f). The gateway takes a `seed` of any kind and drops it,
+ * so requests written for other models keep working; the docs leave it out and so does get_model.
+ */
+const MAGI_25 = new Set(['magi-2.5-text-to-video', 'magi-2.5-image-to-video', 'magi-2.5-reference-to-video']);
+const blank = (text) => !/\P{White_Space}/u.test(text);
+const httpsLink = (text) => /^https:\/\/[^/\\?#]/i.test(text) && URL.canParse(text);
+/**
+ * Image data the gateway stores first and replaces by an https link (GroAPI service/base64_preprocessor.go at 805621d4f): a
+ * data URI, or bare base64 of more than 500 characters that starts like a PNG, JPEG, GIF or WebP file. As there, only the
+ * first 88 characters are decoded, padded to whole groups of four.
+ */
+function imageData(text) {
+    const header = /^data:(?:image\/|application\/octet-stream)[^,]*,/.exec(text)?.[0];
+    if (header === undefined && text.length <= 500)
+        return false;
+    const start = text.slice(header?.length ?? 0).slice(0, 88);
+    const groups = start.padEnd(Math.ceil(start.length / 4) * 4, '=').replace(/[\r\n]/g, '');
+    if (!/^(?=.)(?:[a-z0-9+/]{4})*(?:[a-z0-9+/]{2}==|[a-z0-9+/]{3}=)?$/i.test(groups))
+        return false;
+    return header !== undefined || /^(?:\x89PNG|\xff\xd8\xff|GIF|RIFF[^]{4}WEBP)/.test(Buffer.from(start.slice(0, 24), 'base64').toString('latin1'));
+}
+/** What the gateway refuses for MAGI-2.5 before charging, and the docs state only in words. */
+function checkMagi25(model, input, errors) {
+    const { prompt } = input;
+    if (typeof prompt === 'string') {
+        if (blank(prompt))
+            errors.push({ param: 'prompt', problem: 'must contain non-whitespace characters.' });
+        if ([...prompt].length > 20_000 || Buffer.byteLength(prompt, 'utf8') > 60_000) {
+            errors.push({ param: 'prompt', problem: 'use at most 20,000 characters and 60,000 bytes of UTF-8 text.' });
+        }
+    }
+    const fields = ['image_urls', 'video_urls', 'audio_urls'];
+    for (const field of fields) {
+        for (const [index, link] of (Array.isArray(input[field]) ? input[field] : []).entries()) {
+            if (typeof link !== 'string')
+                continue; // the documented item type already refuses it
+            if (!httpsLink(link.trim()) && !(field === 'image_urls' && imageData(link)))
+                errors.push({ param: `${field}[${index}]`, problem: 'must be a public https URL.' });
+        }
+    }
+    if (model === 'magi-2.5-reference-to-video' && !fields.some(field => Array.isArray(input[field]) && input[field].length > 0)) {
+        errors.push({ param: 'image_urls', problem: 'provide at least one reference image, video or audio file (image_urls, video_urls or audio_urls).' });
+    }
+}
 /** Levenshtein distance, capped for long strings. */
 function distance(a, b) {
     if (a === b)
@@ -166,6 +211,11 @@ export function validateInput(spec, input) {
             result.errors.push({ param: key, problem: `${BLOCKED_PARAMS[key]}.` });
             continue;
         }
+        if (key === 'seed' && MAGI_25.has(spec.model)) {
+            if (value !== undefined)
+                result.warnings.push({ param: 'seed', problem: 'is accepted but has no effect on this model: it changes neither the result nor the price.' });
+            continue;
+        }
         rest[key] = value;
     }
     checkObject('', spec.params, rest, result);
@@ -226,6 +276,8 @@ export function validateInput(spec, input) {
             result.warnings.push({ param: 'prompt', problem: 'exceeds the 60,000-byte UTF-8 limit. Shorten the prompt.' });
         }
     }
+    if (MAGI_25.has(spec.model))
+        checkMagi25(spec.model, rest, result.errors);
     const frame = (key) => typeof rest[key] === 'string' && rest[key].trim() ? 1 : 0;
     if (spec.model === 'kling-v4-image-to-video' && !frame('image_start') && !count('keyframes')) {
         result.errors.push({ param: 'image_start', problem: 'provide a first frame or at least one keyframe.' });

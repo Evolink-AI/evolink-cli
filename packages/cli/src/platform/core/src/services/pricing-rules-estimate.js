@@ -154,7 +154,7 @@ function usageHint(name, entry, declared) {
     if ((name === 'input_seconds' || name === 'first_input_video_seconds') && seedanceVideoPolicy(entry.id)) {
         return 'For one video pass media_seconds. For multiple videos omit media_seconds and supply pricing_parameters.input_seconds as exact seconds per clip in video_urls order. Edits use the first element for output. Without the list the maximum is reserved.';
     }
-    if (name === 'input_seconds' && ['kling-v4-reference-to-video', 'kling-v4-flash-reference-to-video', 'pixverse-v7-reference-to-video', 'muse-video-2-video-edit'].includes(entry.id)) {
+    if (name === 'input_seconds' && ['kling-v4-reference-to-video', 'kling-v4-flash-reference-to-video', 'pixverse-v7-reference-to-video', 'muse-video-2-video-edit', 'magi-2.5-reference-to-video'].includes(entry.id)) {
         return 'For one clip use media_seconds. For multiple clips pass pricing_parameters.input_seconds as an array of seconds in video_urls order. Otherwise the maximum is reserved.';
     }
     if (name === 'media_seconds')
