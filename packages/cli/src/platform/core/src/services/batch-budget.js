@@ -199,7 +199,11 @@ export function beginBatch(id, request, count, resume, create = true) {
         }
     }
     else if (resume || journal?.resume || (!create && !journal)) {
-        return checkFirst('No matching batch record. Check the original tasks and charges in the same account. Do not change the ID or resubmit unverified inputs.');
+        // A first submission that only left out new_batch has no original tasks to find. A continuation, or an ID this service
+        // issued, did have an earlier call: its record may be gone after a restart, so it never gets this advice.
+        const mayBeFirst = !resume && !journal?.resume && !/^(?:run|remaining)_[0-9a-f]{32}$/.test(id);
+        return checkFirst('No matching batch record. Check the original tasks and charges in the same account. Do not change the ID or resubmit unverified inputs.'
+            + (mayBeFirst ? ' If this batch was never submitted before, send it again with the same client_request_id and new_batch=true.' : ''));
     }
     else if (!journal && !makeRoom(owner, now)) {
         return checkFirst('Too many open batches. Check the original tasks and try later.');

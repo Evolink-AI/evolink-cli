@@ -57,7 +57,12 @@ them to check an upgrade with open quotes. They hold no real account, task or me
 # Quotes saved by 0.22.0
 
 `default-duration-quotes-20261230.json` holds two public rules of 2026-12-30 and the quote
-files CLI 0.22.0 wrote for reference-to-video inputs without a duration, with only
-`output_seconds` in `--pricing-parameters`, against a local gateway: not submitted, and
-submitted in part. The tests replay them to check an upgrade with open quotes. They hold no
-real account, task or media.
+files CLI 0.22.0 wrote for reference-to-video inputs without a duration, with
+`output_seconds` in `--pricing-parameters`, against a local gateway: 3 seconds, not
+submitted and submitted in part; and 5 seconds (`same_price`), not submitted. The tests
+replay them to check an upgrade with open quotes. They hold no real account, task or media.
+
+# MAGI-2.5
+
+`pricing-rules-magi-25-20261230.json` is the MCP repository's file of the same name: the
+anonymous full rules of the three MAGI-2.5 video models, read on 2026-12-30.
