@@ -7,14 +7,14 @@ import { ambiguousModels, aliasResolution, resolveModel, suggestModels } from '.
 import { formatIssues, validateInput } from '../services/param-validator.js';
 import { formatEstimateRange } from '../services/pricing-client.js';
 import { PricingRulesError, reusablePricingRules } from '../services/pricing-rules-client.js';
-import { QuoteError, QuoteParameters, quoteErrorAt, quoteErrorFields } from '../services/pricing-quote-client.js';
+import { QuoteError, QuoteParameters, expectedSecondsCorrection, quoteErrorAt, quoteErrorFields } from '../services/pricing-quote-client.js';
 import { accountFallbackNote, accountPricingStatus, accountRulesAccess, calculateRulesEstimate, createRulesEstimate, readPricingRulesFor, recentRulesNote, videoHoldNotice } from '../services/pricing-rules-estimate.js';
 import { qwenTTSInput } from '../services/qwen-tts-tokens.js';
 import { prepareSeedanceInput } from '../services/seedance-input.js';
 import { monotonicNow, API_KEYS_URL, MCP_CONSOLE_URL, MCP_KEY_NAME, TOP_UP_URL } from '../services/http-policy.js';
 import { trackedLink } from '../services/utm.js';
 import { currentCredentialMode, currentRequestCredentials } from '../request-context.js';
-import { MEDIA_SECONDS_DESCRIPTION, MEDIA_SECONDS_MAX, READ_ONLY, dailyLimitOf, errorResult, failure, money, ok, retryText } from './shared.js';
+import { MEDIA_SECONDS_DESCRIPTION, MEDIA_SECONDS_MAX, READ_ONLY, alsoCorrect, dailyLimitOf, errorResult, failure, money, ok, retryText } from './shared.js';
 import { textModelRefusal } from './text-model.js';
 import { pricingCallLimitReached } from '../services/pricing-call-limit.js';
 import { catalogIdOf } from '../services/public-model-ids.js';
@@ -43,6 +43,7 @@ export function registerEstimateCost(server, config) {
         },
         annotations: { title: 'Estimate cost', ...READ_ONLY },
     }, async ({ model, input, inputs, max_cost_usd: budget, media_seconds: mediaSeconds, pricing_source: pricingSource, pricing_parameters: pricingParameters }) => {
+        let found;
         try {
             if (inputs !== undefined && input !== undefined)
                 return failure('Pass input for one generation or inputs for a batch, not both. No estimate was created.', {
@@ -59,6 +60,7 @@ export function registerEstimateCost(server, config) {
                 const suggestions = suggestModels(catalog, model);
                 return failure(`Unknown model "${model}".${suggestions.length ? ` Did you mean: ${suggestions.join(', ')}?` : ''} Use search_models to find model IDs.`, { error: { category: 'not_found', param: 'model' }, suggestions });
             }
+            found = entry;
             // The account's own prices when this request carries a credential; otherwise the public default ones.
             const account = accountRulesAccess(config);
             const alias = aliasResolution(model, entry);
@@ -151,19 +153,20 @@ export function registerEstimateCost(server, config) {
             return ok(lines.join('\n'), structured);
         }
         catch (error) {
+            const correction = found && expectedSecondsCorrection(found, inputs ?? [input ?? {}], pricingParameters, inputs !== undefined);
             if (error instanceof PricingRulesError)
-                return failure(error.code === 'rate_limit_exceeded'
+                return alsoCorrect(failure(error.code === 'rate_limit_exceeded'
                     ? `The platform is limiting pricing requests right now, so no estimate was created. Try again in ${retryText(error.retryAfter)}. Nothing was submitted or charged.`
                     : 'The model pricing rules could not be verified. No estimate or generation was created.', {
                     error: { category: 'estimate_unavailable', code: error.code, status: error.status, ...(error.retryAfter !== undefined ? { retry_after_seconds: error.retryAfter } : {}) }, pricing_source: pricingSource,
                     submission_allowed: false, final_budget_enforced: false, charged: 'no', ...(inputs ? { batch: { items: inputs.length } } : {})
-                });
+                }), correction);
             if (error instanceof QuoteError)
                 return failure(`${error.message} Nothing was submitted or charged.`, {
                     error: { category: 'estimate_unavailable', ...quoteErrorFields(error) },
                     pricing_source: pricingSource, submission_allowed: false, final_budget_enforced: false, charged: 'no', ...(inputs ? { batch: { items: inputs.length } } : {})
                 });
-            const failed = errorResult(error);
+            const failed = alsoCorrect(errorResult(error), correction);
             return { ...failed, structuredContent: { ...failed.structuredContent, pricing_source: pricingSource,
                     submission_allowed: false, final_budget_enforced: false, charged: 'no' } };
         }

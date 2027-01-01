@@ -26,9 +26,12 @@ const ORIGIN = 'http://127.0.0.1:12998';
 const ids = fixture.models.map(model => model.model_id);
 const rows = ids.map(id => ({ model_id: id, aliases: [], display_name: id, capabilities: ['video'], protocols: ['evolink-video-generations'], lifecycle: 'active' }));
 
+/** One test sets the clock more than once, so every setting starts from the real one. */
+const clock = Date.now;
 /** A local gateway and a CLI home, with the quotes 0.22.0 saved for `saved`, read a minute after they were written. */
 async function setup(t, saved) {
-  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'evolink-default-duration-')), clock = Date.now;
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'evolink-default-duration-'));
+  Date.now = clock;
   if (saved) { const offset = Date.parse(saved.recorded_at ?? fixture.recorded_at) + 60_000 - clock(); Date.now = () => clock() + offset; }
   const f = { bodies: [], prices: 200, models: fixture.models }, tasks = new Map();
   const accept = (id, model) => { const task = { id, model, type: 'video', status: 'pending', usage: { credits_reserved: 1 } }; tasks.set(id, task); return task; };
@@ -42,6 +45,7 @@ async function setup(t, saved) {
     if (pathname === '/v1/catalog/health') return send(200, { models: ids.map(id => ({ model_id: id, status: 'available' })) });
     if (pathname === '/v1/models') return send(200, { data: ids.map(id => ({ id })) });
     if (pathname.endsWith('/pricing-rules')) {
+      if (f.prices === 'drop') return req.socket.destroy();
       if (f.prices !== 200) return send(f.prices, {});
       const id = pathname.split('/')[4];
       return send(200, id ? { meta, model: f.models.find(model => model.model_id === id) } : { meta, models: f.models });
@@ -102,7 +106,7 @@ test('an omitted duration is quoted and capped at 5 seconds, other expected seco
     const one = n => ({ prompt: `The host in video 1 waves, take ${n}`, video_urls: ['https://files.example/clip.mp4'], quality: '720p' });
     const request = { model, media_seconds: 3, ...(count === 1 ? { input: one(1) } : { inputs: [one(1), one(2)] }) }, inputs = request.inputs ?? [request.input];
     const label = `${model} ${count}`, total = Number((FIVE[model] * count).toFixed(4)), usd = total / 68;
-    for (const seconds of [3, '3', 0, 10]) {
+    for (const seconds of [3, '3', 0, 10, '5.001']) {
       const expected = { ...request, pricing_parameters: { output_seconds: seconds } };
       for (const error of [await refusal(() => f.media.estimate(expected)), await refusal(() => f.media.direct('video', expected)),
         await refusal(() => f.media.direct('video', { ...expected, max_cost_usd: 1000 }))]) assert.match(error.message, refusalText, `${label} ${seconds}`);
@@ -133,11 +137,29 @@ test('when no price can be read, generating without an estimate still refuses ex
       : /The default duration of this model could not be read, so pricing_parameters\.output_seconds could not be checked\. Remove pricing_parameters\.output_seconds or set input\.duration to a supported value, then try again/, `${label} ${seconds}`);
     assert.match((await refusal(() => direct(undefined, { max_cost_usd: 1000 }))).message, /max_cost_usd cannot be checked/, label);
     assert.deepEqual(f.bodies, [], label);
-    for (const seconds of known ? [undefined, 5] : [undefined]) {
+    for (const seconds of known ? [undefined, 5, '5.0'] : [undefined]) {
       await direct(seconds);
       assert.deepEqual(f.bodies.splice(0).sort((a, b) => a.prompt < b.prompt ? -1 : 1), inputs.map(input => ({ ...input, model })), label);
     }
   }
+});
+
+test('when a price cannot be read and the command ends there, its error also names the seconds to correct', async t => {
+  const [model] = ids, one = n => ({ prompt: `The host in video 1 waves, take ${n}`, video_urls: ['https://files.example/clip.mp4'], quality: '720p' });
+  // A saved quote whose prices cannot be refreshed, one input or three: refused as before. The documentation of Wan 2.6 names no default to correct to.
+  for (const saved of fixture.cases.filter(({ kind }) => kind !== 'partial')) {
+    const f = await setup(t, saved); f.prices = 503;
+    const error = await refusal(() => f.media.generate('video', saved.quote, { confirmed: true })), named = saved.model === model;
+    assert.equal(error.code, 'estimate_unavailable'); assert.match(error.message, /^The model pricing rules could not be verified\. No estimate or generation was created\./);
+    assert.equal(refusalText.test(error.message), named, error.message); assert.deepEqual(f.bodies, []);
+  }
+  const f = await setup(t); f.prices = 'drop';
+  for (const request of [{ input: one(1) }, { inputs: [one(1), one(2)] }]) for (const extra of [{}, { max_cost_usd: 18 }]) {
+    const direct = pricing_parameters => { resetPricingRulesCacheForTests(); return refusal(() => f.media.direct('video', { model, media_seconds: 3, ...request, ...extra, ...(pricing_parameters ? { pricing_parameters } : {}) })); };
+    const plain = await direct(), both = await direct({ output_seconds: 3 });
+    assert.equal(both.code, plain.code); assert.ok(both.message.startsWith(`${plain.message} `), both.message); assert.match(both.message, refusalText); assert.doesNotMatch(plain.message, refusalText);
+  }
+  assert.deepEqual(f.bodies, []);
 });
 
 test('the evolink command says how to correct expected seconds', async t => {
