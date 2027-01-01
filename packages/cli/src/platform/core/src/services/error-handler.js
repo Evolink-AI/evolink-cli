@@ -355,7 +355,7 @@ export function classifyGatewayError(status, body, retryAfterMs, headerRequestId
         message = 'This operation is outside the authorization for this hosted run.';
     if (code === 'run_grant_exhausted')
         message = 'This hosted run has reached its approved spending cap.';
-    // What to do is part of the message: a one-time upload address and the CLI show the message only.
+    // What to do is part of the message: a one-time upload address shows the message only.
     if (files)
         message = `This EvoLink account has reached its file limit (${files} files), so the file was not stored. Room frees up as files expire, 72 hours after upload. To get more room sooner, contact EvoLink support.`;
     const details = {};

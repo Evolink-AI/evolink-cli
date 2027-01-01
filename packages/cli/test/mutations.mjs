@@ -383,6 +383,24 @@ const mutants = [
   ['audio-only-repeated-length', 'src/platform/core/src/services/pricing-rules-estimate.js', "=== String(options.mediaSeconds) ? ['input_seconds'] : []", '=== String(options.mediaSeconds) ? [] : []'],
   ['audio-only-input-seconds-alone', 'src/platform/core/src/services/pricing-rules-estimate.js', 'if (lacksInputVideo(declared, entry, effectiveInput))\n        chargeParams.input_seconds = 0;', ''],
   ['audio-only-replacement-total', 'src/media.mjs', 'pricing_quote?.total_uc !== fresh.pricing_quote?.total_uc', 'false'],
+  // The three MAGI-2.5 models (2026-12-30): parameters, links and image data, and the lengths of reference videos.
+  ['magi-25-table', 'src/platform/core/src/data/model-params.overrides.generated.js', '\\"magi-2.5-reference-to-video\\":{\\"model\\":\\"magi-2.5-reference-to-video\\"', '\\"magi-2.5-unlisted\\":{\\"model\\":\\"magi-2.5-unlisted\\"'],
+  ['magi-25-checks', 'src/platform/core/src/services/param-validator.js', 'if (MAGI_25.has(spec.model))\n        checkMagi25(', 'if (false)\n        checkMagi25('],
+  ['magi-25-blank-prompt', 'src/platform/core/src/services/param-validator.js', 'if (blank(prompt))', 'if (false)'],
+  ['magi-25-long-prompt', 'src/platform/core/src/services/param-validator.js', '[...prompt].length > 20_000', 'false'],
+  ['magi-25-link', 'src/platform/core/src/services/param-validator.js', 'if (!httpsLink(link.trim()) && !(field === \'image_urls\' && imageData(link)))', 'if (false)'],
+  ['magi-25-link-host', 'src/platform/core/src/services/param-validator.js', '/^https:\\/\\/[^/\\\\?#]/i.test(text) && URL.canParse(text)', '/^https:/i.test(text)'],
+  ['magi-25-image-data', 'src/platform/core/src/services/param-validator.js', ' && !(field === \'image_urls\' && imageData(link))', ''],
+  ['magi-25-video-data', 'src/platform/core/src/services/param-validator.js', '!(field === \'image_urls\' && imageData(link))', '!imageData(link)'],
+  ['magi-25-short-data', 'src/platform/core/src/services/param-validator.js', 'if (header === undefined && text.length <= 500)\n        return false;', ''],
+  ['magi-25-no-reference', 'src/platform/core/src/services/param-validator.js', 'if (model === \'magi-2.5-reference-to-video\' && !fields.some(', 'if (false && !fields.some('],
+  ['magi-25-seed', 'src/platform/core/src/services/param-validator.js', 'if (key === \'seed\' && MAGI_25.has(spec.model)) {', 'if (false) {'],
+  ['magi-25-several', 'src/platform/core/src/services/pricing-quote-client.js', ', [\'magi-2.5-reference-to-video\', 30],', ','],
+  ['magi-25-six-clips', 'src/platform/core/src/services/pricing-quote-client.js', 'if (count > 5 && model !== \'magi-2.5-reference-to-video\')', 'if (count > 5)'],
+  ['magi-25-clip-range', 'src/platform/core/src/services/pricing-quote-client.js', '!clips.every(seconds => seconds >= 2 && seconds <= 30) || total > 30', 'total > 30'],
+  ['magi-25-clip-total', 'src/platform/core/src/services/pricing-quote-client.js', '!clips.every(seconds => seconds >= 2 && seconds <= 30) || total > 30', '!clips.every(seconds => seconds >= 2 && seconds <= 30)'],
+  ['magi-25-two-lengths', 'src/platform/core/src/services/pricing-quote-client.js', '.map(value => magi25Seconds([Number(value)]))', '.map(value => toMilliseconds(Number(value)))'],
+  ['magi-25-other-length', 'src/platform/core/src/services/pricing-quote-client.js', 'if (repeated !== seconds)', 'if (false)'],
 ];
 
 // Mutants of the update, login, local-wait and quote-refresh changes run only the test that covers them, which keeps the CI matrix fast.
@@ -570,6 +588,7 @@ for (const [name, file, before, after] of selected) {
       : name.startsWith('entry-') ? ['entry-source.test.mjs']
       : name.startsWith('account-pricing-') ? ['account-pricing.test.mjs']
       : name.startsWith('audio-only-') ? ['audio-only-quotes.test.mjs']
+      : name.startsWith('magi-25-') ? ['magi-25.test.mjs']
       : ['media.test.mjs', 'auth.test.mjs', 'acceptance.test.mjs', 'readiness.test.mjs', 'setup.test.mjs', 'skills.test.mjs'];
     const tests = files.map(n => path.join(home, 'test', n));
     const selection = PATTERNS[name] ? [`--test-name-pattern=${PATTERNS[name]}`] : [];
