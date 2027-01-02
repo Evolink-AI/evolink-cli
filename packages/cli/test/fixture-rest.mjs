@@ -143,6 +143,7 @@ export async function restFixture(state, req, res, url, body, send) {
   if (url.pathname === '/api/v1/files/upload/stream') {
     if (req.headers.authorization !== 'Bearer evup_fixture-short-lived') { send(403, {}); return true; }
     state.uploadHeaders.push(req.headers);
+    if (state.uploadRefusal) { send(403, state.uploadRefusal); return true; }
     const boundary = req.headers['content-type'].split('boundary=')[1];
     const start = body.indexOf(Buffer.from('\r\n\r\n')) + 4;
     const end = body.indexOf(Buffer.from(`\r\n--${boundary}`), start);

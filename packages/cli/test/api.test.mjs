@@ -9,6 +9,7 @@ import { Credentials } from '../src/auth.mjs';
 import { dispatch } from '../src/cli.mjs';
 import { downloadAll } from '../src/files.mjs';
 import { Media } from '../src/media.mjs';
+import { errorView } from '../src/errors.mjs';
 import { State } from '../src/state.mjs';
 import { upload, getUpload } from '../src/files.mjs';
 import { serviceURL, SERVER, API, FILES } from '../src/network.mjs';
@@ -111,6 +112,28 @@ test('a lost upload reply stays unknown and a recovery read never uploads again'
   await assert.rejects(upload(file, { mcp: client, state, server: f.server }), error => { id = error.details.upload_id; return error.code === 'upload_unknown'; });
   assert.equal((await getUpload(id, { client, state, server: f.server })).result_verified, false);
   assert.equal(f.uploadHeaders.length, 1);
+});
+
+test('a full account is told that its files are the reason and what to do; other refusals keep their words', async t => {
+  const { f, home, client, state } = await context(t);
+  const file = path.join(home, 'reference.png'); await fs.writeFile(file, f.bytes);
+  const refused = async msg => {
+    f.uploadRefusal = { success: false, code: 40003, msg };
+    const error = await upload(file, { client, state, server: f.server }).then(() => assert.fail('refused'), e => e);
+    const { upload_id: id, ...details } = error.details;
+    assert.equal((await state.read('uploads', id)).state, 'outcome_unknown');
+    const view = errorView(error);
+    return { id, code: view.code, message: view.message, exitCode: error.exitCode, details };
+  };
+  const { id: _full, ...full } = await refused('quota exceeded: used 5000/5000');
+  assert.deepEqual(full, { code: 'forbidden', exitCode: 1,
+    message: 'This EvoLink account has reached its file limit (5000 of 5000 files), so the file was not stored. Room frees up as files expire, 72 hours after upload. To get more room sooner, contact EvoLink support.',
+    details: { state: 'not_stored', next_step: 'Tell the user the reason, and do not upload again until there is room. A file that already has a public link needs no upload: use the link as the input.' } });
+  // files-api uses the same status and code when it could not read the count.
+  const { id, ...other } = await refused('\u83b7\u53d6\u914d\u989d\u4fe1\u606f\u5931\u8d25: i/o timeout');
+  assert.deepEqual(other, { code: 'forbidden', exitCode: 1, message: 'Access to this resource is denied.',
+    details: { state: 'outcome_unknown', next_step: `evolink uploads get ${id}` } });
+  assert.equal(f.uploadHeaders.length, 2, 'each file was sent once');
 });
 
 test('lost direct upload replies recover the original receipt without another POST', async t => {
