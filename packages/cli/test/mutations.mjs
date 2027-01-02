@@ -26,6 +26,10 @@ const mutants = [
   ['error-passthrough-api-text', 'src/api.mjs', '{ ...data, text: safeText(text) }', '{ ...data, text: safeMessage(text) }'],
   ['task-response-api-task', 'src/platform/core/src/services/task-response.js', 'task.api_task = copy;', 'void 0;'],
 
+  ['file-limit-words', 'src/platform/core/src/services/error-handler.js', 'if (files)', 'if (false)'],
+  ['file-limit-next-step', 'src/api.mjs', "error.info?.code === 'file_limit_reached' ?", 'false ?'],
+  ['file-limit-every-refusal', 'src/api.mjs', "error.info?.code === 'file_limit_reached' ?", 'error.info ?'],
+  ['file-limit-details-dropped', 'src/files.mjs', "...(error.details?.state === 'not_stored' ? error.details : {})", ''],
   ['rest-capability', 'src/api.mjs', 'if (requireCapability)', 'if (false)'],
   ['rest-strict-input', 'src/platform/core/src/platform-client.js', 'z.object(definition.inputSchema).strict()', 'z.object(definition.inputSchema)'],
   ['rest-origin', 'src/api.mjs', 'origins.has(url.origin)', 'true'],
@@ -558,6 +562,7 @@ for (const [name, file, before, after] of selected) {
       : name.startsWith('repeat-') ? ['direct-batch.test.mjs']
       : ['direct-', 'batch-', 'expired-', 'recovery-'].some(prefix => name.startsWith(prefix)) ? ['direct-batch.test.mjs']
       : ['rest-capability', 'rest-strict-input', 'rest-origin', 'file-credential-isolation', 'shared-estimate-fresh', 'shared-submit-fresh', 'quote-api-origin', 'oauth-metadata-origin', 'oauth-token-scope', 'oauth-new-grant-refresh', 'utm-cli-campaign'].includes(name) ? ['api.test.mjs']
+      : name.startsWith('file-limit-') ? ['api.test.mjs']
       : name.startsWith('delivery-') || ['page-forwarding', 'capability-before-call'].includes(name) ? ['capabilities.test.mjs']
       : name === 'error-refusal-evidence' ? ['media.test.mjs']
       : name.startsWith('error-passthrough-') ? ['error-projection.test.mjs', 'task-response.test.mjs']

@@ -308,8 +308,7 @@ export async function listTasks(config, query, tool = 'list_tasks', options = {}
 /**
  * A short-lived upload token for a signed-in hosted connection (POST
  * /v1/files/upload-token). The connection has no API key of its own, so
- * files-api takes this token instead. Free; the gateway allows 30 a minute per
- * account.
+ * files-api takes this token instead. Free.
  */
 export async function requestUploadToken(config, tool) {
     const { data, requestId } = await withRetry(() => rawRequest(config, { method: 'POST', path: '/v1/files/upload-token', tool }), 1, 500);

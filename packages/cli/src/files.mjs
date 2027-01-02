@@ -73,7 +73,8 @@ async function directUpload(file, size, mime, { client, state, server, upload_pa
     journal.state = 'outcome_unknown';
     await state.write('uploads', upload_id, journal);
     throw new CliError(error.code || 'upload_unknown', error.message || 'The upload outcome is unknown.', {
-      upload_id, state: journal.state, next_step: `evolink uploads get ${upload_id}` }, error.exitCode);
+      upload_id, state: journal.state, next_step: `evolink uploads get ${upload_id}`,
+      ...(error.details?.state === 'not_stored' ? error.details : {}) }, error.exitCode);
   } finally { source.destroy(); }
 }
 
