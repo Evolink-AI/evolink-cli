@@ -594,8 +594,11 @@ export function shownQuoteParameters(rule, params) {
         return params;
     return Object.fromEntries(Object.entries(params).filter(([name]) => name !== 'duration_seconds'));
 }
-/** Also holds for a batch in which only some inputs leave duration out: the notes of its inputs are merged. */
-const defaultLengthNote = (seconds) => `Duration not set: this model generates ${seconds} seconds by default. To get another length, set duration to a supported number of seconds.`;
+/**
+ * The notes of a batch are merged into one, so this names the inputs it is about: others may set their duration. One
+ * resolution can allow fewer lengths than its model (MiniMax Hailuo at 1080p: 6 seconds only).
+ */
+const defaultLengthNote = (seconds) => `For inputs without duration, the default is ${seconds} seconds. To request a different length, set duration in seconds before submitting; the resolution must also support that length.`;
 const FLASH_UNKNOWN_LENGTHS = 'We may use 30 seconds for all input clips combined and, for edits, 30 seconds for an unknown first clip.';
 /** Each sentence holds for every input of its route, so none of them depends on the values given. */
 function seedance26FlashNotes(id, hasVideos) {
@@ -842,11 +845,13 @@ export function calculateRulesEstimate(body, entry, input, options = {}) {
     if (entry.id === 'gemini-nano-banana-3') {
         estimate.notes.push('Separating layers or extracting multiple objects can return several images. You are billed for the number of images returned.');
     }
-    // The gateway fills an omitted duration, which nothing else here says. -1, "auto" and 0 are not a length, one allowed
-    // value leaves no choice, and a default that only duration_seconds names can differ by mode (Veo 3.1: 4, or 8 with references).
+    // The gateway fills an omitted duration, which nothing else here says. -1, "auto" and 0 are not a length, and one allowed
+    // value leaves no choice. Where the documentation names no default, the price rules do. With reference images (three
+    // count as such) Veo 3.1 documents 8 seconds but its rules say 4, so nothing is said there.
     const duration = entry.spec?.params.duration;
     if (duration && duration.enum?.length !== 1 && effectiveInput.duration === undefined && status !== 'needs_input') {
-        const seconds = duration.default ?? params.output_seconds;
+        const references = effectiveInput.generation_type === 'REFERENCE' || (Array.isArray(effectiveInput.image_urls) && effectiveInput.image_urls.length > 2);
+        const seconds = duration.default ?? params.duration ?? params.output_seconds ?? (references ? undefined : params.duration_seconds);
         if (Number(seconds) > 0)
             estimate.notes.push(defaultLengthNote(seconds));
     }

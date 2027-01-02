@@ -392,6 +392,9 @@ const mutants = [
   ['default-duration-unread-batch', 'src/platform/core/src/tools/generate.js', 'correction = expectedSecondsCorrection(entry, checked.map(item => item.effectiveInput), args.pricing_parameters, true);', ''],
   ['default-duration-unread-saved-quote', 'src/platform/core/src/tools/estimate-cost.js', 'found = entry;', ''],
   ['default-duration-saved-quote', 'src/platform/core/src/services/pricing-rules-estimate.js', 'resolved = resolve(false);', 'resolved = resolve(true);'],
+  ['default-duration-note', 'src/platform/core/src/services/pricing-rules-estimate.js', 'estimate.notes.push(defaultLengthNote(seconds));', ';'],
+  ['default-duration-note-rule-default', 'src/platform/core/src/services/pricing-rules-estimate.js', '(references ? undefined : params.duration_seconds);', 'undefined;'],
+  ['default-duration-note-batch', 'src/platform/core/src/services/pricing-rules-estimate.js', 'For inputs without duration, the default is', 'The default is'],
   // The three MAGI-2.5 models (2026-12-30): parameters, links and image data, and the lengths of reference videos.
   ['magi-25-table', 'src/platform/core/src/data/model-params.overrides.generated.js', '\\"magi-2.5-reference-to-video\\":{\\"model\\":\\"magi-2.5-reference-to-video\\"', '\\"magi-2.5-unlisted\\":{\\"model\\":\\"magi-2.5-unlisted\\"'],
   ['magi-25-checks', 'src/platform/core/src/services/param-validator.js', 'if (MAGI_25.has(spec.model))\n        checkMagi25(', 'if (false)\n        checkMagi25('],
