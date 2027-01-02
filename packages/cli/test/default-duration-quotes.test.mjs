@@ -24,7 +24,7 @@ const FIVE = { 'happywan-1.0-prime-reference-video': 58.2624, 'wan2.6-reference-
 /** A saved batch is bound to its gateway's address, so replay uses the recorded one and forwards to the local port. */
 const ORIGIN = 'http://127.0.0.1:12998';
 const ids = fixture.models.map(model => model.model_id);
-const rows = ids.map(id => ({ model_id: id, aliases: [], display_name: id, capabilities: ['video'], protocols: ['evolink-video-generations'], lifecycle: 'active' }));
+const row = ({ model_id: id }) => ({ model_id: id, aliases: [], display_name: id, capabilities: ['video'], protocols: ['evolink-video-generations'], lifecycle: 'active' });
 
 /** One test sets the clock more than once, so every setting starts from the real one. */
 const clock = Date.now;
@@ -41,9 +41,9 @@ async function setup(t, saved) {
     const { pathname } = new URL(req.url, f.origin), body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : undefined;
     const send = (status, value) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
     const meta = { ...fixture.meta, fresh_until: new Date(Date.now() + 300_000).toISOString() };
-    if (pathname === '/v1/catalog/models') return send(200, { models: rows });
-    if (pathname === '/v1/catalog/health') return send(200, { models: ids.map(id => ({ model_id: id, status: 'available' })) });
-    if (pathname === '/v1/models') return send(200, { data: ids.map(id => ({ id })) });
+    if (pathname === '/v1/catalog/models') return send(200, { models: f.models.map(row) });
+    if (pathname === '/v1/catalog/health') return send(200, { models: f.models.map(model => ({ model_id: model.model_id, status: 'available' })) });
+    if (pathname === '/v1/models') return send(200, { data: f.models.map(model => ({ id: model.model_id })) });
     if (pathname.endsWith('/pricing-rules')) {
       if (f.prices === 'drop') return req.socket.destroy();
       if (f.prices !== 200) return send(f.prices, {});
@@ -61,14 +61,14 @@ async function setup(t, saved) {
   for (const [id, quote] of Object.entries(saved?.quotes ?? {})) await state.write('quotes', id, quote);
   const client = new Api(new Credentials({ state, server: recorded, token: 'fixture-cli-token' }), { fetchFn: (url, init) => fetch(String(url).replace(ORIGIN, f.origin), init) });
   f.media = new Media({ client, state, server: recorded, now: () => Date.now() });
-  f.run = async args => {
+  f.run = async (args, { json = true } = {}) => {
     const bin = process.env.EVOLINK_CLI_TEST_BIN ?? fileURLToPath(new URL('../bin/evolink.mjs', import.meta.url));
-    const child = spawn(process.execPath, [bin, ...args, '--server', endpoint.href, '--token-stdin', '--json'], {
+    const child = spawn(process.execPath, [bin, ...args, '--server', endpoint.href, '--token-stdin', ...(json ? ['--json'] : [])], {
       env: { ...process.env, EVOLINK_CLI_HOME: home, EVOLINK_CLI_UPDATE_CHECK: '0', EVOLINK_API_KEY: '' }, stdio: ['pipe', 'pipe', 'pipe'] });
     child.stdin.end('fixture-cli-token\n');
     let output = '', stderr = ''; child.stdout.on('data', data => output += data); child.stderr.on('data', data => stderr += data);
     const status = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve); });
-    assert.ok(output.trim(), stderr); return { status, data: JSON.parse(output) };
+    assert.ok(output.trim(), stderr); return { status, data: json ? JSON.parse(output) : output };
   };
   t.after(async () => { Date.now = clock; server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await fs.rm(home, { recursive: true, force: true }); });
   resetPricingRulesCacheForTests(); resetCatalogCacheForTests();
@@ -172,4 +172,29 @@ test('the evolink command says how to correct expected seconds', async t => {
   f.prices = 503;
   const unpriced = await f.run(['generate', 'video', ...args.slice(1), '--pricing-parameters', '{"output_seconds":3}', '--skip-estimate']);
   assert.notEqual(unpriced.status, 0); assert.match(JSON.stringify(unpriced.data), refusalText); assert.deepEqual(f.bodies, []);
+});
+
+const lengthNote = seconds => `For inputs without duration, the default is ${seconds} seconds. To request a different length, set duration in seconds before submitting; the resolution must also support that length.`;
+const aboutLength = /duration not set|without duration|default is|by default/i;
+test('the evolink command says which default length an estimate without a duration assumed', async t => {
+  const f = await setup(t), published = JSON.parse(readFileSync(new URL('./fixtures/pricing-rules-public-20261010.json', import.meta.url))).models;
+  // The documentation of the last two names no default, only their price rules do: [default, another length].
+  const reference = { video_urls: ['https://files.example/clip.mp4'] }, seconds = { ...Object.fromEntries(ids.map(id => [id, [5, 10, reference]])), 'wan2.6-text-to-video': [5, 10], 'veo-3.1-fast-generate-preview': [4, 8] };
+  f.models = [...fixture.models, ...published.filter(model => !ids.includes(model.model_id) && seconds[model.model_id])];
+  for (const [model, [assumed, other, extra]] of Object.entries(seconds)) {
+    const one = duration => ({ prompt: 'The host in video 1 waves', quality: '720p', ...extra, ...(duration ? { duration } : {}) }), note = lengthNote(assumed), media = extra ? ['--media-seconds', '3'] : [];
+    for (const [duration, shown] of [[undefined, 1], [assumed, 0], [other, 0]]) {
+      const args = ['estimate', '--model', model, '--input', JSON.stringify(one(duration)), ...media];
+      const quoted = await f.run(args), said = await f.run(args, { json: false }), label = `${model} ${duration}`;
+      assert.deepEqual([quoted.status, said.status], [0, 0], `${label} ${said.data}`);
+      assert.deepEqual(quoted.data.estimate.notes.filter(line => aboutLength.test(line)), Array(shown).fill(note), label);
+      assert.equal(said.data.split(note).length - 1, shown, `${label} ${said.data}`);
+    }
+    // A batch says it once, in words that leave out the inputs with a duration.
+    for (const [lengths, shown] of [[[other, undefined, assumed], 1], [[assumed, undefined, other], 1], [[undefined, undefined], 1], [[other, assumed], 0]]) {
+      const batch = await f.media.estimate({ model, ...(extra ? { media_seconds: 3 } : {}), inputs: lengths.map(one) });
+      assert.deepEqual(batch.estimate.notes.filter(line => aboutLength.test(line)), Array(shown).fill(note), `${model} ${lengths}`);
+    }
+  }
+  assert.deepEqual(f.bodies, []);
 });
