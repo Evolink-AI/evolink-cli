@@ -141,7 +141,7 @@ test('a report that fails changes nothing: not the output, not the login, and it
     redirect: res => { res.writeHead(307, { Location: '/cli/entry?again' }); res.end(); },
     'cut off': res => res.destroy(),
   };
-  const outcomes = await Promise.all(Object.entries(replies).map(async ([name, reply]) => {
+  const outcomes = await together(Object.entries(replies).map(async ([name, reply]) => {
     const pc = await computer(t);
     pc.f.entryReply = reply;
     const result = await pc.run(`evolink auth login --src ${CODE}`);
