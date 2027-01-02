@@ -31,6 +31,17 @@ export function ok(text, structured, resources = []) {
 export function failure(text, structured) {
     return { content: [{ type: 'text', text: tagOwnText(publicToolText(text), TOOL_TEXT_MAX) }], structuredContent: tagOwnFields({ ok: false, ...(structured.charged === 'no' ? { submission_state: 'not_submitted' } : {}), ...publicErrorDetails(structured) }), isError: true };
 }
+/**
+ * Adds what else the request needs (expectedSecondsCorrection) to a failed price read, in the text and in the structured
+ * message. The error itself, its code and its retry advice stay.
+ */
+export function alsoCorrect(failed, correction) {
+    const [first] = failed.content, error = failed.structuredContent?.error;
+    if (!correction || first?.type !== 'text')
+        return failed;
+    return { ...failed, content: [{ type: 'text', text: `${first.text}\n${correction}` }],
+        structuredContent: { ...failed.structuredContent, error: { ...error, message: `${error?.message ?? first.text} ${correction}` } } };
+}
 /** A refusal speaks for this attempt only: an earlier one with the same ID may have been charged. */
 export function repeatNotice(text, data, list = 'list_tasks') {
     const notice = `If this is a retry or you are unsure, check ${list} in the same account first. If you cannot verify the outcome, ask the user before generating again. Any statement that nothing was charged applies only to this attempt.`;

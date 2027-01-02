@@ -383,6 +383,15 @@ const mutants = [
   ['audio-only-repeated-length', 'src/platform/core/src/services/pricing-rules-estimate.js', "=== String(options.mediaSeconds) ? ['input_seconds'] : []", '=== String(options.mediaSeconds) ? [] : []'],
   ['audio-only-input-seconds-alone', 'src/platform/core/src/services/pricing-rules-estimate.js', 'if (lacksInputVideo(declared, entry, effectiveInput))\n        chargeParams.input_seconds = 0;', ''],
   ['audio-only-replacement-total', 'src/media.mjs', 'pricing_quote?.total_uc !== fresh.pricing_quote?.total_uc', 'false'],
+  ['default-duration-expected-seconds', 'src/platform/core/src/services/pricing-quote-client.js', "fill(defaultSeconds, 'service');", ''],
+  ['default-duration-rule-default', 'src/platform/core/src/services/pricing-quote-client.js', 'Number(omitted.default ?? p.default) > 0', 'Number(omitted.default) > 0'],
+  ['default-duration-unpriced-one', 'src/platform/core/src/tools/generate.js', 'checkExpectedSeconds(entry, effectiveInput, args.pricing_parameters);', ''],
+  ['default-duration-unpriced-batch', 'src/platform/core/src/tools/generate.js', 'checked.forEach((item, index) => checkExpectedSeconds(entry, item.effectiveInput, args.pricing_parameters, index));', ''],
+  ['default-duration-decimal', 'src/platform/core/src/services/pricing-quote-client.js', 'isDefaultLength(value, pricingParameters[name])', 'String(value) === String(pricingParameters[name])'],
+  ['default-duration-unread-one', 'src/platform/core/src/tools/generate.js', 'correction = expectedSecondsCorrection(entry, [effectiveInput], args.pricing_parameters);', ''],
+  ['default-duration-unread-batch', 'src/platform/core/src/tools/generate.js', 'correction = expectedSecondsCorrection(entry, checked.map(item => item.effectiveInput), args.pricing_parameters, true);', ''],
+  ['default-duration-unread-saved-quote', 'src/platform/core/src/tools/estimate-cost.js', 'found = entry;', ''],
+  ['default-duration-saved-quote', 'src/platform/core/src/services/pricing-rules-estimate.js', 'resolved = resolve(false);', 'resolved = resolve(true);'],
   // The three MAGI-2.5 models (2026-12-30): parameters, links and image data, and the lengths of reference videos.
   ['magi-25-table', 'src/platform/core/src/data/model-params.overrides.generated.js', '\\"magi-2.5-reference-to-video\\":{\\"model\\":\\"magi-2.5-reference-to-video\\"', '\\"magi-2.5-unlisted\\":{\\"model\\":\\"magi-2.5-unlisted\\"'],
   ['magi-25-checks', 'src/platform/core/src/services/param-validator.js', 'if (MAGI_25.has(spec.model))\n        checkMagi25(', 'if (false)\n        checkMagi25('],
@@ -588,6 +597,7 @@ for (const [name, file, before, after] of selected) {
       : name.startsWith('entry-') ? ['entry-source.test.mjs']
       : name.startsWith('account-pricing-') ? ['account-pricing.test.mjs']
       : name.startsWith('audio-only-') ? ['audio-only-quotes.test.mjs']
+      : name.startsWith('default-duration-') ? ['default-duration-quotes.test.mjs']
       : name.startsWith('magi-25-') ? ['magi-25.test.mjs']
       : ['media.test.mjs', 'auth.test.mjs', 'acceptance.test.mjs', 'readiness.test.mjs', 'setup.test.mjs', 'skills.test.mjs'];
     const tests = files.map(n => path.join(home, 'test', n));

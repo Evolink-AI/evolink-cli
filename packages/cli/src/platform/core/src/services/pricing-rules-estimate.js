@@ -543,14 +543,20 @@ function economicRules(rule) {
  * The pricing parameters that change what is priced. A value that the generation input, a default or the service
  * gives anyway is left out, so passing back the pricing_parameters an estimate showed is the same request. When the
  * parameters cannot be resolved without the given ones, every given one counts.
+ * Up to 1.20.0 an omitted duration with a reference video needed output_seconds, so its approvals count that value.
+ * It still counts, given or filled in as the default, so those approvals and today's name the same request.
  */
 export function explicitPricingParameters(rule, entry, input, pricingParameters, mediaSeconds) {
     const given = Object.entries(pricingParameters ?? {}).filter(([, value]) => value !== undefined);
-    if (!given.length)
-        return {};
+    const resolve = (defaultLength) => prepareQuoteParameters(rule, entry, input, {}, mediaSeconds, true, defaultLength);
     let resolved;
     try {
-        resolved = prepareQuoteParameters(rule, entry, input, {}, mediaSeconds, true);
+        resolved = resolve(false);
+        if (resolved.output_seconds === undefined && pricingParameters?.output_seconds === undefined) {
+            const { output_seconds } = resolve(true);
+            if (output_seconds !== undefined)
+                given.push(['output_seconds', output_seconds]);
+        }
     }
     catch {
         return Object.fromEntries(given);
@@ -738,7 +744,7 @@ export function calculateRulesEstimate(body, entry, input, options = {}) {
     const explicit = explicitPricingParameters(rule, entry, effectiveInput, pricingParameters, options.mediaSeconds);
     const requestHash = quoteRequestHash(entry.id, effectiveInput, options.mediaSeconds, explicit);
     const requestHashes = { exact: quoteRequestHash(entry.id, effectiveInput, options.mediaSeconds, pricingParameters),
-        withoutPricingParameters: quoteRequestHash(entry.id, effectiveInput, options.mediaSeconds, {}),
+        withoutPricingParameters: quoteRequestHash(entry.id, effectiveInput, options.mediaSeconds, explicitPricingParameters(rule, entry, effectiveInput, {}, options.mediaSeconds)),
         // Each explicit parameter left out in turn: an approval matching one was estimated without that parameter.
         withoutEach: Object.fromEntries(Object.keys(explicit).map(name => [name, quoteRequestHash(entry.id, effectiveInput, options.mediaSeconds, Object.fromEntries(Object.entries(explicit).filter(([key]) => key !== name)))])) };
     const approval = { source: 'pricing_rules', price_scope: scope, model_id: entry.id,

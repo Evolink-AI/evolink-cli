@@ -7,7 +7,7 @@ import { BATCH_REQUEST_ID_MAX, BATCH_SUBMIT_CONCURRENCY, MAX_BATCH_ITEMS, batchT
 import { ambiguousModels, aliasResolution, resolveModel, suggestModels } from '../services/model-catalog.js';
 import { formatIssues, validateInput } from '../services/param-validator.js';
 import { formatEstimateRange } from '../services/pricing-client.js';
-import { ApprovedAccountQuote, QuoteParameters, QuoteError, quoteErrorAt, quoteErrorFields } from '../services/pricing-quote-client.js';
+import { ApprovedAccountQuote, QuoteParameters, QuoteError, checkExpectedSeconds, expectedSecondsCorrection, quoteErrorAt, quoteErrorFields } from '../services/pricing-quote-client.js';
 import { ApprovedRulesEstimate, approvalExpired, REFERENCE_BUDGET_FACTOR, accountFallbackNote, accountPricingStatus, accountRulesAccess, amountsForUC, calculateRulesEstimate, createRulesEstimate, checkRulesApproval, readPricingRulesFor, referenceAllowance, referenceBudgetExceeded, rulesBudgetExceeded, remainingNoticeBudget, videoHoldNotice } from '../services/pricing-rules-estimate.js';
 import { PricingRulesError } from '../services/pricing-rules-client.js';
 import { isOmniTokenModel } from '../services/omni-tokens.js';
@@ -16,7 +16,7 @@ import { isMiniMaxH3ImageModel } from '../services/minimax-h3-image-tokens.js';
 import { CLIENT_REQUEST_ID_PATTERN, monotonicNow, newRunId, remainingMs } from '../services/http-policy.js';
 import { formatUsd } from '../services/error-handler.js';
 import { tagDashboard } from '../services/utm.js';
-import { DASHBOARD_CHECK_GUIDANCE, MEDIA_SECONDS_DESCRIPTION, MEDIA_SECONDS_MAX, PAID, apiErrorOf, dashboardCheck, errorResult, failure, money, ok, progressReporter, retryText, usdOf } from './shared.js';
+import { DASHBOARD_CHECK_GUIDANCE, MEDIA_SECONDS_DESCRIPTION, MEDIA_SECONDS_MAX, PAID, alsoCorrect, apiErrorOf, dashboardCheck, errorResult, failure, money, ok, progressReporter, retryText, usdOf } from './shared.js';
 import { textModelRefusal } from './text-model.js';
 import { RESULT_DELIVERY_GUIDANCE, TERMINAL_STATUSES, describeTask, waitForTask } from './task-format.js';
 import { PAID_GENERATION_GUIDANCE } from '../tool-guidance.js';
@@ -312,6 +312,7 @@ async function generateMedia(config, kind, args, extra, viaWorkflow = false) {
     }
     let clientRequestId;
     let acceptedTaskId;
+    let correction;
     try {
         const resolved = await generationModel(config, kind, args.model, viaWorkflow);
         if ('refused' in resolved)
@@ -340,8 +341,11 @@ async function generateMedia(config, kind, args, extra, viaWorkflow = false) {
         catch (error) {
             // The user asked to generate without an estimate: a price that cannot be computed no longer stops it.
             skipped = skip && !extra.signal.aborted ? unpriced(error) : undefined;
-            if (!skipped)
+            if (!skipped) {
+                correction = expectedSecondsCorrection(entry, [effectiveInput], args.pricing_parameters);
                 throw error;
+            }
+            checkExpectedSeconds(entry, effectiveInput, args.pricing_parameters);
         }
         if (args.pricing_quote && rulesEstimate) {
             try {
@@ -505,17 +509,17 @@ async function generateMedia(config, kind, args, extra, viaWorkflow = false) {
     }
     catch (error) {
         if (error instanceof PricingRulesError)
-            return failure(error.code === 'rate_limit_exceeded'
+            return alsoCorrect(failure(error.code === 'rate_limit_exceeded'
                 ? `The platform is limiting pricing requests right now, so the price could not be checked and nothing was submitted or charged. Try again in ${retryText(error.retryAfter)}.`
                 : 'The pricing rules could not be verified. Nothing was submitted or charged.', {
                 error: { category: 'estimate_unavailable', code: error.code, ...(error.retryAfter !== undefined ? { retry_after_seconds: error.retryAfter } : {}) },
                 charged: 'no', submission_state: 'not_submitted'
-            });
+            }), correction);
         if (error instanceof QuoteError)
             return failure(`${error.message} Nothing was submitted or charged.`, { error: { category: 'estimate_unavailable', ...quoteErrorFields(error) }, charged: 'no', submission_state: 'not_submitted' });
         // clientRequestId is set right before the submit, so it also tells whether a request may have gone out.
-        return errorResult(error, { paid: clientRequestId !== undefined, clientRequestId, taskId: acceptedTaskId,
-            phase: acceptedTaskId ? 'accepted' : clientRequestId ? 'submit_started' : 'before_submit' });
+        return alsoCorrect(errorResult(error, { paid: clientRequestId !== undefined, clientRequestId, taskId: acceptedTaskId,
+            phase: acceptedTaskId ? 'accepted' : clientRequestId ? 'submit_started' : 'before_submit' }), correction);
     }
 }
 const itemList = (indexes) => indexes.map(index => `inputs[${index}]`).join(', ');
@@ -594,6 +598,7 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
         return refuse('client_request_id', `With inputs, client_request_id has at most ${BATCH_REQUEST_ID_MAX} characters, since each item adds .NN to it.`);
     }
     let batchId;
+    let correction;
     try {
         const resolved = await generationModel(config, kind, args.model, viaWorkflow);
         if ('refused' in resolved)
@@ -625,8 +630,11 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
             }
             catch (error) {
                 batchSkipped = skipEstimate && !extra.signal.aborted ? unpriced(error) : undefined;
-                if (!batchSkipped)
+                if (!batchSkipped) {
+                    correction = expectedSecondsCorrection(entry, checked.map(item => item.effectiveInput), args.pricing_parameters, true);
                     throw error;
+                }
+                checked.forEach((item, index) => checkExpectedSeconds(entry, item.effectiveInput, args.pricing_parameters, index));
             }
         }
         const priced = rules ? checked.map((item, index) => {
@@ -637,6 +645,7 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
                 itemSkipped[index] = skipEstimate ? unpriced(error) : undefined;
                 if (!itemSkipped[index])
                     throw error instanceof QuoteError ? quoteErrorAt(error, index) : error;
+                checkExpectedSeconds(entry, item.effectiveInput, args.pricing_parameters, index);
                 return undefined;
             }
         }) : [];
@@ -937,17 +946,17 @@ async function generateBatch(config, kind, args, extra, startedMono, viaWorkflow
     }
     catch (error) {
         if (error instanceof PricingRulesError)
-            return failure(error.code === 'rate_limit_exceeded'
+            return alsoCorrect(failure(error.code === 'rate_limit_exceeded'
                 ? `The platform is limiting pricing requests right now, so the prices of these inputs could not be checked and nothing was submitted or charged. Try again in ${retryText(error.retryAfter)}.`
                 : 'The pricing rules could not be verified for these inputs. Nothing was submitted or charged.', {
                 error: { category: 'estimate_unavailable', code: error.code, ...(error.retryAfter !== undefined ? { retry_after_seconds: error.retryAfter } : {}) },
                 charged: 'no', submission_state: 'not_submitted', batch
-            });
+            }), correction);
         if (error instanceof QuoteError)
             return failure(`${error.message} Nothing was submitted or charged.`, {
                 error: { category: 'estimate_unavailable', ...quoteErrorFields(error) }, charged: 'no', submission_state: 'not_submitted', batch
             });
         // Each submission reports its own outcome, so an error here came before any item was submitted.
-        return errorResult(error, { paid: false, clientRequestId: batchId, phase: 'before_submit' });
+        return alsoCorrect(errorResult(error, { paid: false, clientRequestId: batchId, phase: 'before_submit' }), correction);
     }
 }
