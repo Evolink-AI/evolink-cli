@@ -594,6 +594,8 @@ export function shownQuoteParameters(rule, params) {
         return params;
     return Object.fromEntries(Object.entries(params).filter(([name]) => name !== 'duration_seconds'));
 }
+/** Also holds for a batch in which only some inputs leave duration out: the notes of its inputs are merged. */
+const defaultLengthNote = (seconds) => `Duration not set: this model generates ${seconds} seconds by default. To get another length, set duration to a supported number of seconds.`;
 const FLASH_UNKNOWN_LENGTHS = 'We may use 30 seconds for all input clips combined and, for edits, 30 seconds for an unknown first clip.';
 /** Each sentence holds for every input of its route, so none of them depends on the values given. */
 function seedance26FlashNotes(id, hasVideos) {
@@ -839,6 +841,14 @@ export function calculateRulesEstimate(body, entry, input, options = {}) {
         estimate.notes.push('The estimate reserves one extra second above the audio length rounded up to tenths. Final billing uses the generated video length.');
     if (entry.id === 'gemini-nano-banana-3') {
         estimate.notes.push('Separating layers or extracting multiple objects can return several images. You are billed for the number of images returned.');
+    }
+    // The gateway fills an omitted duration, which nothing else here says. -1, "auto" and 0 are not a length, one allowed
+    // value leaves no choice, and a default that only duration_seconds names can differ by mode (Veo 3.1: 4, or 8 with references).
+    const duration = entry.spec?.params.duration;
+    if (duration && duration.enum?.length !== 1 && effectiveInput.duration === undefined && status !== 'needs_input') {
+        const seconds = duration.default ?? params.output_seconds;
+        if (Number(seconds) > 0)
+            estimate.notes.push(defaultLengthNote(seconds));
     }
     if (zeroUsage.length)
         estimate.notes.push(`pricing_parameters ${zeroUsage.join(', ')} given as 0 would price this generation at 0. No media generation is free, so ${zeroUsage.length > 1 ? 'they count' : 'it counts'} as missing.`);

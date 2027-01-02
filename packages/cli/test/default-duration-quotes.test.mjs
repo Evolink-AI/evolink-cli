@@ -61,14 +61,14 @@ async function setup(t, saved) {
   for (const [id, quote] of Object.entries(saved?.quotes ?? {})) await state.write('quotes', id, quote);
   const client = new Api(new Credentials({ state, server: recorded, token: 'fixture-cli-token' }), { fetchFn: (url, init) => fetch(String(url).replace(ORIGIN, f.origin), init) });
   f.media = new Media({ client, state, server: recorded, now: () => Date.now() });
-  f.run = async args => {
+  f.run = async (args, { json = true } = {}) => {
     const bin = process.env.EVOLINK_CLI_TEST_BIN ?? fileURLToPath(new URL('../bin/evolink.mjs', import.meta.url));
-    const child = spawn(process.execPath, [bin, ...args, '--server', endpoint.href, '--token-stdin', '--json'], {
+    const child = spawn(process.execPath, [bin, ...args, '--server', endpoint.href, '--token-stdin', ...(json ? ['--json'] : [])], {
       env: { ...process.env, EVOLINK_CLI_HOME: home, EVOLINK_CLI_UPDATE_CHECK: '0', EVOLINK_API_KEY: '' }, stdio: ['pipe', 'pipe', 'pipe'] });
     child.stdin.end('fixture-cli-token\n');
     let output = '', stderr = ''; child.stdout.on('data', data => output += data); child.stderr.on('data', data => stderr += data);
     const status = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve); });
-    assert.ok(output.trim(), stderr); return { status, data: JSON.parse(output) };
+    assert.ok(output.trim(), stderr); return { status, data: json ? JSON.parse(output) : output };
   };
   t.after(async () => { Date.now = clock; server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await fs.rm(home, { recursive: true, force: true }); });
   resetPricingRulesCacheForTests(); resetCatalogCacheForTests();
@@ -172,4 +172,21 @@ test('the evolink command says how to correct expected seconds', async t => {
   f.prices = 503;
   const unpriced = await f.run(['generate', 'video', ...args.slice(1), '--pricing-parameters', '{"output_seconds":3}', '--skip-estimate']);
   assert.notEqual(unpriced.status, 0); assert.match(JSON.stringify(unpriced.data), refusalText); assert.deepEqual(f.bodies, []);
+});
+
+test('the evolink command says which default length an estimate without a duration assumed', async t => {
+  const f = await setup(t), note = 'Duration not set: this model generates 5 seconds by default. To get another length, set duration to a supported number of seconds.';
+  const one = duration => ({ prompt: 'The host in video 1 waves', video_urls: ['https://files.example/clip.mp4'], quality: '720p', ...(duration ? { duration } : {}) });
+  const args = (model, duration) => ['estimate', '--model', model, '--input', JSON.stringify(one(duration)), '--media-seconds', '3'];
+  for (const model of ids) {
+    for (const [duration, shown] of [[undefined, 1], [5, 0], [10, 0]]) {
+      const quoted = await f.run(args(model, duration)), said = await f.run(args(model, duration), { json: false }), label = `${model} ${duration}`;
+      assert.deepEqual([quoted.status, said.status], [0, 0], label);
+      assert.deepEqual(quoted.data.estimate.notes.filter(line => /duration not set/i.test(line)), Array(shown).fill(note), label);
+      assert.equal(said.data.split(note).length - 1, shown, `${label} ${said.data}`);
+    }
+    const batch = await f.media.estimate({ model, media_seconds: 3, inputs: [one(10), one()] });
+    assert.deepEqual(batch.estimate.notes.filter(line => /duration not set/i.test(line)), [note], model);
+  }
+  assert.deepEqual(f.bodies, []);
 });
