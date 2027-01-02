@@ -66,3 +66,9 @@ replay them to check an upgrade with open quotes. They hold no real account, tas
 
 `pricing-rules-magi-25-20261230.json` is the MCP repository's file of the same name: the
 anonymous full rules of the three MAGI-2.5 video models, read on 2026-12-30.
+
+# HappyHorse 1.1 and HappyWan 1.0 Prime
+
+`pricing-rules-happy-20270102.json` is the MCP repository's file of the same name: the
+anonymous full rules of the three HappyHorse 1.1 and the five HappyWan 1.0 Prime video models,
+read on 2027-01-02.

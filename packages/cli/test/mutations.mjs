@@ -413,6 +413,11 @@ const mutants = [
   ['magi-25-clip-total', 'src/platform/core/src/services/pricing-quote-client.js', '!clips.every(seconds => seconds >= 2 && seconds <= 30) || total > 30', '!clips.every(seconds => seconds >= 2 && seconds <= 30)'],
   ['magi-25-two-lengths', 'src/platform/core/src/services/pricing-quote-client.js', '.map(value => magi25Seconds([Number(value)]))', '.map(value => toMilliseconds(Number(value)))'],
   ['magi-25-other-length', 'src/platform/core/src/services/pricing-quote-client.js', 'if (repeated !== seconds)', 'if (false)'],
+  // Without the refreshed entry the model falls back to its earlier parameters, or to none.
+  ...['happyhorse-1.1-text-to-video', 'happyhorse-1.1-image-to-video', 'happyhorse-1.1-reference-to-video', 'happywan-1.0-prime-text-to-video', 'happywan-1.0-prime-image-to-video',
+    'happywan-1.0-prime-reference-video', 'happywan-1.0-prime-video-edit', 'happywan-1.0-prime-video-extend'].map(id => [`happy-table-${id}`, 'src/platform/core/src/data/model-params.overrides.generated.js',
+    `\\"${id}\\":{\\"model\\":\\"${id}\\"`, `\\"${id}-unlisted\\":{\\"model\\":\\"${id}-unlisted\\"`]),
+  ['happy-conditions', 'src/platform/core/src/services/param-validator.js', 'for (const condition of spec.conditions ?? [])', 'for (const condition of [])'],
 ];
 
 // Mutants of the update, login, local-wait and quote-refresh changes run only the test that covers them, which keeps the CI matrix fast.
@@ -602,6 +607,7 @@ for (const [name, file, before, after] of selected) {
       : name.startsWith('audio-only-') ? ['audio-only-quotes.test.mjs']
       : name.startsWith('default-duration-') ? ['default-duration-quotes.test.mjs']
       : name.startsWith('magi-25-') ? ['magi-25.test.mjs']
+      : name.startsWith('happy-') ? ['happy-params.test.mjs']
       : ['media.test.mjs', 'auth.test.mjs', 'acceptance.test.mjs', 'readiness.test.mjs', 'setup.test.mjs', 'skills.test.mjs'];
     const tests = files.map(n => path.join(home, 'test', n));
     const selection = PATTERNS[name] ? [`--test-name-pattern=${PATTERNS[name]}`] : [];
